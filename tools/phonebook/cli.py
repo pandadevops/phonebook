@@ -1,0 +1,135 @@
+"""phonebook helper CLI — verb-allowlist, value-free, D4-invariant-aware."""
+from __future__ import annotations  # PEP 604 `X | Y` compat for Apple Python 3.9
+import argparse
+import os
+import sys
+from pathlib import Path
+
+ALLOWED_VERBS = ("use", "where", "list", "coverage", "find")
+REJECTED_VERBS = {"show", "get", "cat", "dump", "print", "export", "fetch", "read"}
+
+EXIT_OK = 0
+EXIT_USAGE = 2
+EXIT_GENERIC = 3
+EXIT_NOT_FOUND = 4
+EXIT_NO_SOT = 5
+EXIT_XTRACE = 6
+EXIT_STALE_PHONEBOOK = 7
+
+
+def _default_config_path(env_name: str, filename: str, legacy_path: str) -> Path:
+    """Use explicit overrides, then XDG config, then the legacy repo-relative path."""
+    override = os.environ.get(env_name)
+    if override:
+        return Path(override).expanduser()
+    config_home = os.environ.get("XDG_CONFIG_HOME")
+    if config_home:
+        return Path(config_home).expanduser() / "phonebook" / filename
+    return Path(legacy_path)
+
+
+def _check_xtrace() -> int:
+    # NOTE: covers bash SHELLOPTS=xtrace only. zsh `setopt xtrace` is undetectable
+    # via env; documented gap — see spec §10 residual 3.
+    if os.environ.get("SHELLOPTS", "").find("xtrace") != -1:
+        sys.stderr.write("ERROR: SHELLOPTS=xtrace detected — refusing (value leak risk)\n")
+        return EXIT_XTRACE
+    ps4 = os.environ.get("PS4", "")
+    if ps4 and ps4 != "+ ":
+        sys.stderr.write(f"ERROR: non-default PS4 detected — refusing\n")
+        return EXIT_XTRACE
+    return 0
+
+
+def _check_startup_mtime(manifest_path: Path, phonebook_path: Path, verb: str) -> int:
+    if not (manifest_path.exists() and phonebook_path.exists()):
+        return 0
+    # 2s grace window: a `git checkout` can write PHONEBOOK.md and the manifest
+    # within the same second, with sub-second ordering that makes the doc look
+    # "older" — a false positive that fatally blocked `use` (exit 7) even though
+    # the two were committed together. Real staleness (manifest regenerated after
+    # an edit) is always >> 2s newer. See memory
+    # feedback_phonebook_use_exit7_stale_mtime_false_positive.
+    if phonebook_path.stat().st_mtime < manifest_path.stat().st_mtime - 2.0:
+        sys.stderr.write(
+            "WARN: docs/security/PHONEBOOK.md is older than secrets-manifest.yaml — "
+            "run `secret-rotate audit regen-phonebook`\n"
+        )
+        if verb == "use":
+            return EXIT_STALE_PHONEBOOK
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="phonebook",
+        description="Value-free credential helper. Verbs: " + ", ".join(ALLOWED_VERBS),
+        allow_abbrev=False,
+        add_help=False,
+    )
+    parser.add_argument("-h", "--help", action="help", help="display usage message and exit")
+    _default_manifest = _default_config_path(
+        "PHONEBOOK_MANIFEST", "secrets-manifest.yaml", "secrets-manifest.yaml"
+    )
+    _default_doc = _default_config_path(
+        "PHONEBOOK_DOC", "PHONEBOOK.md", "docs/security/PHONEBOOK.md"
+    )
+    parser.add_argument("--manifest", type=Path, default=_default_manifest)
+    parser.add_argument("--phonebook", type=Path, default=_default_doc)
+    sub = parser.add_subparsers(dest="verb", required=True)
+    p_use = sub.add_parser("use", allow_abbrev=False, add_help=False,
+                           help="run cmd with secret injected (no argv exposure)")
+    p_use.add_argument("-h", "--help", action="help", help="display usage message and exit")
+    p_use.add_argument("name")
+    p_use.add_argument("rest", nargs=argparse.REMAINDER, help="-- <cmd> [args...]")
+    p_where = sub.add_parser("where", allow_abbrev=False, add_help=False,
+                             help="display host=… format=… role=… rows; with --host, emit "
+                                  "a leak-free in-place consume incantation")
+    p_where.add_argument("-h", "--help", action="help", help="display usage message and exit")
+    p_where.add_argument("name")
+    p_where.add_argument("--host", default=None,
+                         help="emit a ready-to-run leak-free consume incantation for this host")
+    p_where.add_argument("rest", nargs="*",
+                         help="optional: -- <cmd> [args...] to inline into the incantation")
+    p_list = sub.add_parser("list", allow_abbrev=False, add_help=False, help="list manifest names")
+    p_list.add_argument("-h", "--help", action="help", help="display usage message and exit")
+    p_list.add_argument("--host", default=None)
+    p_coverage = sub.add_parser("coverage", allow_abbrev=False, add_help=False,
+                                help="env-var-vs-manifest scan")
+    p_coverage.add_argument("-h", "--help", action="help", help="display usage message and exit")
+    p_find = sub.add_parser("find", allow_abbrev=False, add_help=False,
+                            help="fuzzy-match a mental name to canonical key(s) (no values)")
+    p_find.add_argument("-h", "--help", action="help", help="display usage message and exit")
+    p_find.add_argument("term")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    rc = _check_xtrace()
+    if rc:
+        return rc
+    rc = _check_startup_mtime(args.manifest, args.phonebook, args.verb)
+    if rc:
+        return rc
+    if args.verb == "list":
+        from phonebook.resolve import cmd_list
+        return cmd_list(args.manifest, args.host)
+    if args.verb == "where":
+        from phonebook.resolve import cmd_where
+        return cmd_where(args.manifest, args.name, args.host, args.rest)
+    if args.verb == "use":
+        from phonebook.resolve import cmd_use
+        return cmd_use(args.manifest, args.name, args.rest)
+    if args.verb == "coverage":
+        from phonebook.resolve import cmd_coverage
+        return cmd_coverage(args.manifest)
+    if args.verb == "find":
+        from phonebook.resolve import cmd_find
+        return cmd_find(args.manifest, args.term)
+    return EXIT_GENERIC
+
+
+if __name__ == "__main__":
+    sys.exit(main())

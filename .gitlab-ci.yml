@@ -1,0 +1,14 @@
+stages:
+  - test
+
+phonebook-linux:
+  stage: test
+  image: python:3.12-alpine
+  script:
+    - python -m venv /tmp/phonebook-venv
+    - /tmp/phonebook-venv/bin/python -m pip install -e 'tools/phonebook[dev]'
+    - /tmp/phonebook-venv/bin/pytest tools/phonebook/tests tools/phonebook/test_*.py -q
+    - mkdir -p /tmp/phonebook-config/phonebook
+    - printf 'schema_version: 1\nsecrets: []\n' > /tmp/phonebook-config/phonebook/secrets-manifest.yaml
+    - XDG_CONFIG_HOME=/tmp/phonebook-config /tmp/phonebook-venv/bin/phonebook list
+    - bash -n scripts/install-phonebook.sh
