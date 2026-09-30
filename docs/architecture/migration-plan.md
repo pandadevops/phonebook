@@ -122,8 +122,42 @@ sets directly — the approach `leakguard-vendored-parity` already uses. The
 `allow_failure: false` strictness (PAN-794) is worth keeping.
 
 ### Slice 3 — flip infra-manager, then delete
-- Repoint the 16 CI references, `gates.sh:57`, and the drift gate.
-- Only after the Pi runs the installed rotator: delete the in-repo copies.
+
+Gated on the Pi running the *installed* rotator. Not on this repo being green.
+
+### The inventory (exact, as of 2026-09-30)
+
+`.gitlab-ci.yml` — 18 refs to `tools/phonebook`, 16 to `tools/rotator`:
+
+| Lines | What | Becomes |
+|---|---|---|
+| 121, 125, 145, 152, 186, 194, 330, 334 | `changes:` filters on `tools/phonebook/**/*` | path filters against the new repo — or drop them; the drift this guarded is now cross-repo |
+| 129, 158, 194, 334 | `pip install [-e] tools/phonebook` | `pip install -e tools/rotator` pulls it in; but it declares `leakguard`, which is **not on PyPI**, so a bare `pip install -e tools/rotator` now fails |
+| 276, 281, 296, 300 | `changes:` on `tools/phonebook/redact.py` | `redact.py` lives in the new repo now; a filter on a deleted path silently never matches |
+| 316 | reads `tools/phonebook/redact.py` by literal path | fetch the SoT from this repo over the API, as the job already does for the vendored copy |
+| 337 | `pytest tools/phonebook/tests/test_sentinel_redact.py` | already covered here; drop the job |
+
+`changes:` filters are the quiet failure. A filter naming a path that no longer
+exists matches nothing, the job stops running, and it looks green because a job
+that does not run is not a job that fails.
+
+`.githooks/gates.sh:51-81` — the phonebook regen gate. Line 57's hint
+(`pip install -e tools/rotator -e tools/phonebook`) is already wrong: it omits
+leakguard. The gate needs `secret-rotate` on PATH and fails closed without it,
+so it keeps working once the rotator is installed — the hint is what needs
+fixing, not the logic.
+
+`secrets-manifest.yaml` — three `policy_template: tools/rotator/policies/…`
+entries (see slice-2 finding #2). These are the only breakage that would not
+show up in CI at all.
+
+### Also worth doing while in there
+
+`redact-regex-drift-check` scrapes labels with
+`re.findall(r'"([A-Z][A-Z0-9_]+)"', t)`. That matches any uppercase string
+literal — docstrings, comments — not just label positions. Now that the SoT is
+importable, compare `REDACT_PATTERNS` label sets directly, the way
+`leakguard-vendored-parity` does. Keep `allow_failure: false` (PAN-794).
 
 ## Not yet movable
 
