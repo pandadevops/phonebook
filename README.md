@@ -29,12 +29,15 @@ phonebook --manifest ./secrets-manifest.yaml \
   --phonebook ./docs/security/PHONEBOOK.md list
 ```
 
-The CLI also accepts `PHONEBOOK_MANIFEST` and `PHONEBOOK_DOC`. Otherwise, when `XDG_CONFIG_HOME` is set, defaults are:
+The CLI also accepts `PHONEBOOK_MANIFEST` and `PHONEBOOK_DOC`. `--manifest` and `--phonebook` take precedence over both.
 
-- `$XDG_CONFIG_HOME/phonebook/secrets-manifest.yaml`
-- `$XDG_CONFIG_HOME/phonebook/PHONEBOOK.md`
+When neither is given, each path resolves independently:
 
-Without XDG configuration, it preserves the existing repo-relative defaults. `--manifest` and `--phonebook` command-line options take precedence over environment variables.
+1. `PHONEBOOK_MANIFEST` / `PHONEBOOK_DOC`, if set
+2. the legacy repo-relative path (`secrets-manifest.yaml`, `docs/security/PHONEBOOK.md`) if that file exists in the current directory
+3. the XDG config location — `$XDG_CONFIG_HOME/phonebook/`, or `~/.config/phonebook/` when `XDG_CONFIG_HOME` is unset
+
+Step 2 keeps existing repo-based usage working unchanged. Step 3 means an installed copy works outside a checkout, and does not require `XDG_CONFIG_HOME` to be exported in a login shell.
 
 ## Linux portability scope
 

@@ -18,14 +18,21 @@ EXIT_STALE_PHONEBOOK = 7
 
 
 def _default_config_path(env_name: str, filename: str, legacy_path: str) -> Path:
-    """Use explicit overrides, then XDG config, then the legacy repo-relative path."""
+    """Resolve a default config path.
+
+    Order: explicit env override, then the legacy repo-relative path when it
+    exists, then the XDG config location. Falling through to XDG when the
+    legacy path is absent keeps an installed copy working outside a checkout
+    instead of failing on a path that was never there.
+    """
     override = os.environ.get(env_name)
     if override:
         return Path(override).expanduser()
-    config_home = os.environ.get("XDG_CONFIG_HOME")
-    if config_home:
-        return Path(config_home).expanduser() / "phonebook" / filename
-    return Path(legacy_path)
+    legacy = Path(legacy_path)
+    if legacy.exists():
+        return legacy
+    config_home = os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")
+    return Path(config_home).expanduser() / "phonebook" / filename
 
 
 def _check_xtrace() -> int:
