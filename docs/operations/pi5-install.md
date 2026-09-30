@@ -9,7 +9,7 @@ consumer: a GitLab deploy token with `read_repository` scope only.
 | Path | Purpose |
 |---|---|
 | `~/src/phonebook` | git clone of this repo (branch `main`) |
-| `~/.local/share/phonebook/venv` | Python 3.14 virtualenv holding the package |
+| `~/.local/share/phonebook/venv` | Python 3.14 virtualenv holding the installed modules |
 | `~/.local/bin/phonebook` | symlink into that venv |
 | `~/.config/phonebook/secrets-manifest.yaml` | manifest |
 | `~/.config/phonebook/PHONEBOOK.md` | phonebook document |
@@ -19,9 +19,14 @@ consumer: a GitLab deploy token with `read_repository` scope only.
 ```bash
 cd ~/src/phonebook
 git pull --ff-only
-PHONEBOOK_INSTALL_DIR="$HOME/src/phonebook/tools/phonebook" \
-  bash scripts/install-phonebook.sh
+bash scripts/install-phonebook.sh
 ```
+
+Do not pass `PHONEBOOK_INSTALL_DIR`. The installer derives the checkout root
+from its own location, and it is the only thing that knows the module layout
+(`tools/<module>/`, installed in dependency order). Pointing it at a single
+module directory looks plausible and is wrong — the installer then looks for
+`tools/phonebook/tools/leakguard` and exits 1.
 
 Then confirm:
 
