@@ -25,7 +25,25 @@ rotator-linux:
   stage: test
   image: python:3.12-alpine
   before_script:
-    - apk add --no-cache bash
+    # git and ssh are used for REAL by the suite: test_engine_gitflow runs the
+    # engine's git flow unmocked. openssh-client satisfies the sqlite_field
+    # consumer's shutil.which("ssh") guard (its own calls are mocked).
+    - apk add --no-cache bash git openssh-client
+    # sops is NOT in every alpine repo, and every sops test mocks
+    # subprocess.run — the binary is only needed to satisfy
+    # shutil.which("sops"). If alpine ships it, use the real thing; otherwise
+    # install a stub that FAILS LOUDLY rather than one that exits 0, so a test
+    # that ever genuinely shells out to sops breaks instead of passing quietly.
+    - |
+      if apk add --no-cache sops 2>/dev/null; then
+        echo "using real sops from alpine"
+      else
+        echo "WARNING: alpine has no sops package; installing a fail-closed stub"
+        mkdir -p /tmp/stub-bin
+        printf '#!/bin/sh\necho "STUB sops: real binary not installed in CI" >&2\nexit 1\n' > /tmp/stub-bin/sops
+        chmod +x /tmp/stub-bin/sops
+        echo "PATH=/tmp/stub-bin:$PATH" >> "$CI_ENV_FILE"
+      fi
   script:
     - python -m venv /tmp/rotator-venv
     # Order is dependency order. leakguard and phonebook are siblings in this
