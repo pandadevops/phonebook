@@ -79,6 +79,38 @@ until its replacement is proven in the Pi.
   path-math fallback at `secret_rotator/cli.py:101` and the literal-path
   consumers are handled here.
 
+Scoped, not started. The move is mostly mechanical — a scan for infra-manager
+paths inside `secret_rotator/*.py` found **none**. What looks like coupling is
+convention, and `paths.py` already argues for it:
+
+- `secrets-manifest.yaml`, resolved by walking up from cwd. Deliberate: a
+  linked worktree keeps its own manifest and a rotation run must read that copy.
+- `docs/security/PHONEBOOK.md`, written relative to the manifest. An output
+  convention, not an infra-manager path.
+
+Four real touch points:
+
+| # | Location | Change |
+|---|---|---|
+| 1 | `secret_rotator/cli.py:87-107` | Import `leakguard.redact` directly. The `except ImportError` fallback checks `tools_dir / "phonebook" / "redact.py"` and its error tells the user to `pip install -e tools/phonebook` — both become wrong, and a fallback that lies about where the file is is worse than none. |
+| 2 | `tools/rotator/pyproject.toml` | Add `leakguard` + `phonebook` deps. If both are declared, the #1 fallback becomes near-dead code; decide whether to keep it as a boot-time diagnostic or drop it. |
+| 3 | `.gitlab-ci.yml:317` | Reads `tools/phonebook/redact.py` by literal path. |
+| 4 | `.githooks/gates.sh:57` | Needs `secret-rotate` on PATH; its hint says `pip install -e tools/rotator -e tools/phonebook`, missing leakguard. |
+
+On #3 — the drift gate fetches the claude-config vendored copy over the API and
+regex-scrapes labels out of both files:
+
+```
+re.findall(r'"([A-Z][A-Z0-9_]+)"', t)
+```
+
+That matches *any* uppercase string literal in the file, not just label
+positions, so it both over-matches (false alarms on docstrings and comments) and
+can miss a label written differently. Once the SoT lives in a repo that can be
+imported, the gate should import both files and compare `REDACT_PATTERNS` label
+sets directly — the approach `leakguard-vendored-parity` already uses. The
+`allow_failure: false` strictness (PAN-794) is worth keeping.
+
 ### Slice 3 — flip infra-manager, then delete
 - Repoint the 16 CI references, `gates.sh:57`, and the drift gate.
 - Only after the Pi runs the installed rotator: delete the in-repo copies.
