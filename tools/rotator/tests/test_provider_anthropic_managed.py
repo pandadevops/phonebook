@@ -1,0 +1,110 @@
+"""AnthropicManagedProvider tests (PAN-498 #2 plan B)."""
+from __future__ import annotations
+
+from unittest.mock import patch
+
+import pytest
+
+from secret_rotator.providers.anthropic import AnthropicManagedProvider
+from secret_rotator.schema import Provider
+
+
+def _provider(**overrides) -> Provider:
+    base = dict(
+        kind="saas-anthropic-managed",
+        admin_key_ref="vw://operator-paste-here",
+        revoke_admin_ref="vw://rotator-anthropic-admin-key",
+        key_name="anthropic-api-key",
+        min_length=20,
+        value_pattern=r"^sk-ant-",
+    )
+    base.update(overrides)
+    return Provider(**base)
+
+
+def _stub_resolve_ref(ref, env_fallback):
+    mapping = {
+        "vw://operator-paste-here": "sk-ant-api03-newvalue-from-operator-capture",
+        "vw://rotator-anthropic-admin-key": "sk-ant-admin01-fakeadmin",
+    }
+    if ref in mapping:
+        return mapping[ref]
+    raise RuntimeError(f"unmocked ref: {ref}")
+
+
+def test_create_new_value_picks_newest_active_key_id():
+    p = _provider()
+    list_resp = {
+        "data": [
+            {"id": "apikey_old", "created_at": "2026-04-01T00:00:00Z", "status": "active"},
+            {"id": "apikey_new", "created_at": "2026-05-07T12:00:00Z", "status": "active"},
+        ]
+    }
+    with patch("secret_rotator.providers.anthropic._resolve_ref", side_effect=_stub_resolve_ref), \
+         patch("secret_rotator.providers.anthropic._http", return_value=list_resp) as mock_http:
+        value, key_id = AnthropicManagedProvider().create_new_value(p)
+    assert value.startswith("sk-ant-api03-")
+    assert key_id == "apikey_new"
+    args, _ = mock_http.call_args
+    assert args[0] == "GET"
+    assert "/v1/organizations/api_keys" in args[1]
+
+
+def test_create_new_value_rejects_pattern_mismatch():
+    p = _provider()
+    with patch("secret_rotator.providers.anthropic._resolve_ref", return_value="not-a-real-key"):
+        with pytest.raises(RuntimeError, match="value_pattern"):
+            AnthropicManagedProvider().create_new_value(p)
+
+
+def test_create_new_value_rejects_short_value():
+    p = _provider(min_length=999)
+    with patch("secret_rotator.providers.anthropic._resolve_ref", side_effect=_stub_resolve_ref):
+        with pytest.raises(RuntimeError, match="min_length"):
+            AnthropicManagedProvider().create_new_value(p)
+
+
+def test_create_new_value_raises_when_no_active_keys():
+    p = _provider()
+    with patch("secret_rotator.providers.anthropic._resolve_ref", side_effect=_stub_resolve_ref), \
+         patch("secret_rotator.providers.anthropic._http", return_value={"data": []}):
+        with pytest.raises(RuntimeError, match="no active keys"):
+            AnthropicManagedProvider().create_new_value(p)
+
+
+def test_revoke_old_skips_when_no_id():
+    p = _provider()
+    with patch("secret_rotator.providers.anthropic._http") as mock_http:
+        AnthropicManagedProvider().revoke_old(p, None)
+    mock_http.assert_not_called()
+
+
+def test_revoke_old_skips_synthetic_id_from_legacy_manual():
+    p = _provider()
+    with patch("secret_rotator.providers.anthropic._http") as mock_http:
+        AnthropicManagedProvider().revoke_old(p, "manual-sk-ant-api0-bba5ba")
+    mock_http.assert_not_called()
+
+
+def test_revoke_old_posts_inactive_for_real_apikey_id():
+    p = _provider()
+    with patch("secret_rotator.providers.anthropic._resolve_ref", side_effect=_stub_resolve_ref), \
+         patch("secret_rotator.providers.anthropic._http", return_value={}) as mock_http:
+        AnthropicManagedProvider().revoke_old(p, "apikey_oldone")
+    mock_http.assert_called_once()
+    args, _ = mock_http.call_args
+    assert args[0] == "POST"
+    assert args[1].endswith("/api_keys/apikey_oldone")
+    # body is positional arg 3
+    assert args[3] == {"status": "inactive"}
+
+
+def test_revoke_old_swallows_404():
+    p = _provider()
+    with patch("secret_rotator.providers.anthropic._resolve_ref", side_effect=_stub_resolve_ref), \
+         patch(
+             "secret_rotator.providers.anthropic._http",
+             side_effect=RuntimeError("Anthropic API POST … → 404: not found"),
+         ):
+        # Should NOT raise.
+        AnthropicManagedProvider().revoke_old(p, "apikey_gone")

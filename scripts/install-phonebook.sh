@@ -12,10 +12,10 @@ INSTALL_DIR="${PHONEBOOK_INSTALL_DIR:-$REPO_ROOT}"
 PYTHON="${PYTHON:-python3}"
 
 # Install order is dependency order, not alphabetical: leakguard is the bottom
-# layer and phonebook's metadata declares a hard dependency on it. Installing
-# phonebook first makes pip try to resolve `leakguard` from PyPI, where it does
-# not exist, and the install fails. Add new modules to the END of this list.
-MODULES=(leakguard phonebook)
+# layer, phonebook depends on it, and rotator depends on both. Installing out of
+# order makes pip try to resolve a sibling from PyPI, where it does not exist,
+# and the install fails. Add new modules to the END of this list.
+MODULES=(leakguard phonebook rotator)
 
 if ! command -v "$PYTHON" >/dev/null 2>&1; then
   echo "ERROR: Python 3.11+ is required (selected interpreter: $PYTHON)" >&2
@@ -45,7 +45,7 @@ for module in "${MODULES[@]}"; do
   "$VENV/bin/python" -m pip install --upgrade "$INSTALL_DIR/tools/$module"
 done
 
-for script in phonebook; do
+for script in phonebook secret-rotate; do
   if [[ -e "$BIN_DIR/$script" && ! -L "$BIN_DIR/$script" ]]; then
     echo "ERROR: refusing to replace non-symlink $BIN_DIR/$script" >&2
     exit 1
@@ -54,6 +54,7 @@ for script in phonebook; do
 done
 
 "$BIN_DIR/phonebook" --help >/dev/null
+"$BIN_DIR/secret-rotate" --help >/dev/null
 
 echo "installed with $PYTHON from $INSTALL_DIR: ${MODULES[*]}"
 echo "Ensure $BIN_DIR is on PATH."

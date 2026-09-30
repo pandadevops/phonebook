@@ -21,6 +21,26 @@ phonebook-linux:
     - XDG_CONFIG_HOME=/tmp/phonebook-config /tmp/phonebook-venv/bin/phonebook list
     - bash -n scripts/install-phonebook.sh
 
+rotator-linux:
+  stage: test
+  image: python:3.12-alpine
+  before_script:
+    - apk add --no-cache bash
+  script:
+    - python -m venv /tmp/rotator-venv
+    # Order is dependency order. leakguard and phonebook are siblings in this
+    # repo, not on PyPI, so installing rotator first fails to resolve them.
+    - /tmp/rotator-venv/bin/python -m pip install -e "tools/leakguard[dev]"
+    - /tmp/rotator-venv/bin/python -m pip install -e "tools/phonebook[dev]"
+    - /tmp/rotator-venv/bin/python -m pip install -e "tools/rotator[dev]"
+    - /tmp/rotator-venv/bin/pytest tools/rotator/tests -q
+    # The rotator's redactor must resolve as an installed package, not via the
+    # tools/ sys.path fallback. Pin that: a checkout that only works because of
+    # a fallback is a checkout that breaks the moment the layout shifts.
+    - /tmp/rotator-venv/bin/python -c "from leakguard.redact import redact; assert redact('glpat-abcdefghij0123456789') == '<REDACTED:GITLAB_PAT>'"
+    - /tmp/rotator-venv/bin/secret-rotate --help >/dev/null
+    - bash -n scripts/install-phonebook.sh
+
 # leakguard is vendored by file into pandadevops/claude-config. That vendored
 # copy can drift silently, so fail when the label sets diverge. infra-manager
 # runs the same comparison against this repo as its SoT; both must pass.

@@ -72,12 +72,22 @@ until its replacement is proven in the Pi.
   installs every `tools/*` module that has a `pyproject.toml`.
 - `blast_radius.py` is **deferred to slice 2** — see "Not yet movable".
 
-### Slice 2 — land `rotator`
+### Slice 2 — land `rotator` — DONE (see "Slice 2 findings")
 - `tools/rotator/` with the `secret_rotator` package (~10k LOC src, ~11k LOC
   tests) and `blast_radius.py`.
 - infra-manager's rotator becomes a pinned dependency. The `parents[2]`
   path-math fallback at `secret_rotator/cli.py:101` and the literal-path
   consumers are handled here.
+
+`blast_radius.py` moves **with the rotator**, not down to `leakguard`. The
+earlier draft of this plan put it in the bottom layer on the strength of its
+docstring ("imports nothing from engine.py, providers, consumers, or
+verifiers"). That reasoning was about a *dependency* property, not a *layer*
+property, and it gets the answer wrong twice: `leakguard` would come to own a
+module nothing in `leakguard` uses, and the user's own definition of module 3 —
+"leaky shape detectors + blockers around the coding harness" — does not
+describe a TypeSafe rotation advisory. It is rotator feature code that happens
+to be dependency-free. Depend on that property; do not relocate on it.
 
 Scoped, not started. The move is mostly mechanical — a scan for infra-manager
 paths inside `secret_rotator/*.py` found **none**. What looks like coupling is
@@ -129,6 +139,59 @@ tools/rotator/tests/test_typesafe_blast_radius.py
 It cannot move ahead of the rotator package, so blast_radius lands with the
 rotator and is not a slice-1 candidate. Found by checking imports, not by
 assuming the docstring's claim extended to the tests.
+
+## Slice 2 findings
+
+Moving the rotator surfaced three things the code scan could not have.
+
+### 1. A security test went vacuous, and only the test run caught it
+
+`test_phonebook_regen_fails_closed_without_the_redactor` blocks `phonebook` in
+`sys.modules` and asserts `_load_redact()` raises rather than returning a no-op.
+It guards the property that a missing redactor **aborts** the render instead of
+writing an unredacted `PHONEBOOK.md` — a control that previously failed open in
+production.
+
+After the move the test blocked a module nothing imports any more, so the
+assertion passed for the wrong reason: `_load_redact()` legitimately found
+`leakguard` and returned. The test was green and meaningless.
+
+It only surfaced because the suite was *run*. A grep for `phonebook.redact`
+showed the remaining references were all prose. Re-pointed at `leakguard`, then
+mutation-tested: reintroducing the fail-open `return lambda t: t` makes it fail
+again. A security test that has never been shown to fail is not evidence.
+
+### 2. `policies/` is infra-manager deployment data, and the manifest says so
+
+`tools/rotator/policies/{cf-zone-read,cf-pages-edit}.json` look like package
+data. They are not: `providers/cloudflare.py:_load_policy` resolves
+`root / provider.policy_template`, where `root` is the **consuming checkout**.
+`secrets-manifest.yaml` names them three times, by infra-manager-relative path:
+
+```
+policy_template: tools/rotator/policies/cf-zone-read.json
+```
+
+So they are infra-manager's Cloudflare policy templates that happen to sit in
+the tools tree. Left in place, they work; deleted in slice 3, three rotation
+entries start raising `FileNotFoundError` **at rotation time** — no CI failure,
+no import error, nothing until someone rotates a Cloudflare token.
+
+Not carried into this repo. Slice 3 must repoint the manifest and decide where
+they live.
+
+### 3. Three test files are infra-manager gates, not rotator tests
+
+`test_allowlist_anchoring.py`, `test_allowlisted_trees_value_free.py`, and
+`test_schema_host_literal_sync.py` scan infra-manager's `pandaops.safety`
+allowlist, its `secrets-manifest.yaml`, and its `CLAUDE.md` fleet table. In this
+repo they had nothing to scan and failed on missing premises — and unlike the
+harness-plugin tests, they carried **no skip guard**, so they failed rather than
+skipping. Left in infra-manager, where they do their real job.
+
+`test_manifest_value_free.py` is mixed: its two redactor tests are rotator
+properties and stay (one of them is finding #1); its six manifest scans skip
+honestly with `manifest not present at .../secrets-manifest.yaml`.
 
 ## Found while doing slice 1 — not fixed, deliberately
 
