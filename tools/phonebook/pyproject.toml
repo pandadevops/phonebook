@@ -2,7 +2,10 @@
 name = "phonebook"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["pyyaml>=6", "pydantic>=2"]
+# leakguard is the bottom layer and is a hard runtime dependency: phonebook.redact
+# re-exports leakguard.redact, so the import fails without it. Install with
+# `-e tools/leakguard` alongside this package, or via scripts/install-phonebook.sh.
+dependencies = ["pyyaml>=6", "pydantic>=2", "leakguard"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

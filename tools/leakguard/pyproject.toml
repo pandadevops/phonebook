@@ -1,0 +1,19 @@
+[project]
+name = "leakguard"
+version = "0.1.0"
+requires-python = ">=3.11"
+# No runtime dependencies, deliberately. This is the bottom layer: phonebook and
+# rotator both import it, and any dependency it gained would be one more thing
+# that has to resolve before a value-free tree can be scanned.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["leakguard", "leakguard.tests"]
+package-dir = {"leakguard" = "."}
