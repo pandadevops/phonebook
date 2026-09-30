@@ -116,10 +116,9 @@ re.findall(r'"([A-Z][A-Z0-9_]+)"', t)
 
 That matches *any* uppercase string literal in the file, not just label
 positions, so it both over-matches (false alarms on docstrings and comments) and
-can miss a label written differently. Once the SoT lives in a repo that can be
-imported, the gate should import both files and compare `REDACT_PATTERNS` label
-sets directly — the approach `leakguard-vendored-parity` already uses. The
-`allow_failure: false` strictness (PAN-794) is worth keeping.
+can miss a label written differently. Now that the SoT is importable, the gate
+should import both files and compare `REDACT_PATTERNS` label sets directly.
+The `allow_failure: false` strictness (PAN-794) is worth keeping.
 
 ### Slice 3 — flip infra-manager, then delete
 
@@ -157,7 +156,16 @@ show up in CI at all.
 `re.findall(r'"([A-Z][A-Z0-9_]+)"', t)`. That matches any uppercase string
 literal — docstrings, comments — not just label positions. Now that the SoT is
 importable, compare `REDACT_PATTERNS` label sets directly, the way
-`leakguard-vendored-parity` does. Keep `allow_failure: false` (PAN-794).
+`leakguard-selfcheck` does for its own label set. Keep
+`allow_failure: false` (PAN-794).
+
+There is deliberately **no** cross-repo parity job in this repo yet. Writing one
+that fetches the claude-config copy needs a CI token this project does not have,
+and a job named after a guarantee it does not provide is worse than no job — it
+reads as coverage that is not there. Until the gate is moved here properly in
+slice 3, parity is enforced by infra-manager's `redact-regex-drift-check`,
+comparing against a copy that is byte-identical to
+`tools/leakguard/redact.py` here (verified by SHA-256).
 
 ## Not yet movable
 

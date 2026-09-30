@@ -59,22 +59,45 @@ rotator-linux:
     - /tmp/rotator-venv/bin/secret-rotate --help >/dev/null
     - bash -n scripts/install-phonebook.sh
 
-# leakguard is vendored by file into pandadevops/claude-config. That vendored
-# copy can drift silently, so fail when the label sets diverge. infra-manager
-# runs the same comparison against this repo as its SoT; both must pass.
-leakguard-vendored-parity:
+# Self-consistency of leakguard's redaction patterns.
+#
+# Named for what it does. It does NOT check parity against the copy vendored
+# into pandadevops/claude-config, because it never fetches that file — a job
+# named after a guarantee it does not provide is worse than no job, since it
+# reads as coverage that does not exist.
+#
+# Cross-repo parity IS enforced today, by `redact-regex-drift-check` in
+# infra-manager (allow_failure: false, PAN-794), comparing against infra-manager's
+# copy of redact.py — which is byte-identical to tools/leakguard/redact.py here.
+# That gate moves to this repo in slice 3, where it can import both sides instead
+# of regex-scraping labels out of them.
+leakguard-selfcheck:
   stage: test
   image: python:3.12-alpine
   script:
     - python -m venv /tmp/leakguard-venv
     - /tmp/leakguard-venv/bin/python -m pip install -e "tools/leakguard"
     - |
-      # Any divergence from the committed SoT is itself the bug. Re-derive the
-      # label set from the source rather than trusting a stored list.
       /tmp/leakguard-venv/bin/python - <<'PY'
       from leakguard.redact import REDACT_PATTERNS
-      labels = sorted(label for label, *_ in REDACT_PATTERNS)
-      assert labels == sorted(set(labels)), "duplicate labels in REDACT_PATTERNS"
-      assert "ENV_SECRET_ASSIGNMENT" in labels
-      print(f"{len(labels)} labels: {', '.join(labels)}")
+
+      labels = [label for label, *_ in REDACT_PATTERNS]
+      dupes = sorted({label for label in labels if labels.count(label) > 1})
+      assert not dupes, f"duplicate labels, which makes the D5 check ambiguous: {dupes}"
+
+      # The invariant that actually matters, from test_label_set_is_d5_superset:
+      # every category the coding-harness leak detector knows must be covered
+      # here. A label the harness can emit that redaction cannot recognise is a
+      # value that reaches a log, so the sets are kept in lockstep deliberately.
+      required = {
+          "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
+          "GITLAB_PAT", "GITLAB_RUNNER_TOKEN", "GITHUB_PAT", "GITHUB_SERVER_TOKEN",
+          "RENDER_KEY", "SLACK_TOKEN", "AWS_ACCESS_KEY_ID", "AGE_PRIVATE_KEY",
+          "TELEGRAM_BOT_TOKEN", "JWT", "POSTGRES_CONNSTR", "URL_HEX40_TOKEN",
+          "SSH_PRIVATE_KEY_BLOCK", "ENV_SECRET_ASSIGNMENT",
+      }
+      missing = required - set(labels)
+      assert not missing, f"D5-superset broken — missing labels: {sorted(missing)}"
+
+      print(f"{len(labels)} labels, all D5 categories covered")
       PY
