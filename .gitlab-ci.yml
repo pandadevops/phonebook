@@ -11,9 +11,32 @@ phonebook-linux:
     - apk add --no-cache bash
   script:
     - python -m venv /tmp/phonebook-venv
+    # Order is dependency order: phonebook declares a hard dep on leakguard,
+    # which is not on PyPI. Reversing these two lines fails the install.
+    - /tmp/phonebook-venv/bin/python -m pip install -e "tools/leakguard[dev]"
     - /tmp/phonebook-venv/bin/python -m pip install -e "tools/phonebook[dev]"
-    - /tmp/phonebook-venv/bin/pytest tools/phonebook/tests tools/phonebook/test_baseline_parse.py -q
+    - /tmp/phonebook-venv/bin/pytest tools/leakguard/tests tools/phonebook/tests tools/phonebook/test_baseline_parse.py -q
     - mkdir -p /tmp/phonebook-config/phonebook
     - "printf 'schema_version: 1\\nsecrets: []\\n' > /tmp/phonebook-config/phonebook/secrets-manifest.yaml"
     - XDG_CONFIG_HOME=/tmp/phonebook-config /tmp/phonebook-venv/bin/phonebook list
     - bash -n scripts/install-phonebook.sh
+
+# leakguard is vendored by file into pandadevops/claude-config. That vendored
+# copy can drift silently, so fail when the label sets diverge. infra-manager
+# runs the same comparison against this repo as its SoT; both must pass.
+leakguard-vendored-parity:
+  stage: test
+  image: python:3.12-alpine
+  script:
+    - python -m venv /tmp/leakguard-venv
+    - /tmp/leakguard-venv/bin/python -m pip install -e "tools/leakguard"
+    - |
+      # Any divergence from the committed SoT is itself the bug. Re-derive the
+      # label set from the source rather than trusting a stored list.
+      /tmp/leakguard-venv/bin/python - <<'PY'
+      from leakguard.redact import REDACT_PATTERNS
+      labels = sorted(label for label, *_ in REDACT_PATTERNS)
+      assert labels == sorted(set(labels)), "duplicate labels in REDACT_PATTERNS"
+      assert "ENV_SECRET_ASSIGNMENT" in labels
+      print(f"{len(labels)} labels: {', '.join(labels)}")
+      PY

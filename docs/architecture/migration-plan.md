@@ -1,0 +1,132 @@
+# Migration plan — three modules, one canonical repo
+
+Status: in progress. This repo (`pandadevops/phonebook`) is the source of truth for
+all three modules. `infra-manager` becomes a *consumer*, not a second copy.
+
+## Module layout
+
+The three modules are layered by what they import, not by what they are called.
+The layering was read out of the code, not chosen — see "Why this order" below.
+
+```
+  leakguard      redact.py · credential_shapes.py · blast_radius.py
+      ↑          stdlib only. No import of phonebook or rotator.
+  phonebook      cli · resolve · readers · baseline_parse
+      ↑          imports leakguard.redact to scrub regenerated output.
+  rotator        engine · providers · consumers · verifiers
+                 imports phonebook (to regen the index) and leakguard.
+```
+
+| Module | Path | Package | Console script |
+|---|---|---|---|
+| leakguard | `tools/leakguard/` | `leakguard` | — |
+| phonebook | `tools/phonebook/` | `phonebook` | `phonebook` |
+| rotator | `tools/rotator/` | `secret_rotator` | `secret-rotate` |
+
+Module 3 was named `leakguard` provisionally. It is a directory name and an import
+root; renaming later is a one-line import change across three files.
+
+### Why this order
+
+Import direction is a hard constraint, not a preference:
+
+- `redact.py` was living *inside* phonebook, but its only consumer outside
+  phonebook is the rotator (`secret_rotator/cli.py:87` →
+  `from phonebook.redact import redact`). That made the lowest-level, most widely
+  vendored module the one buried in the middle package. Moving it down removes
+  the inversion instead of encoding it.
+- `credential_shapes.py` imports only `re`.
+- `blast_radius.py` imports only stdlib, and its own module docstring already
+  asserts: *"This module imports nothing from engine.py, providers, consumers,
+  or verifiers."* That assertion was the signal it belonged at the bottom.
+
+## The three consumers that must be repointed
+
+Extracting `redact.py` does not finish the job. Three places read it as a file
+path or vendor a copy, and each will silently rot if forgotten:
+
+1. **`pandadevops/claude-config`** vendors it at `lib/phonebook_redact.py`.
+   Guarded by `redact-regex-drift-check` in infra-manager, which is
+   `allow_failure: false` (PAN-793). This repo becomes that gate's SoT; the
+   gate's `changes:` filter and diffed path move from
+   `tools/phonebook/redact.py` to `tools/leakguard/redact.py`.
+2. **`.githooks/gates.sh:57`** — infra-manager's pre-commit phonebook-regen
+   gate. Requires `secret-rotate` on `PATH` and fails closed if absent.
+3. **`.gitlab-ci.yml`** — 16 `tools/phonebook` references in infra-manager, plus
+   jobs that open the file by literal path (`.gitlab-ci.yml:317`).
+
+## Slice order
+
+Each slice leaves **both** repos green. Nothing is deleted from infra-manager
+until its replacement is proven in the Pi.
+
+### Slice 1 — land `leakguard` (lowest layer, lowest risk)
+- `tools/leakguard/` with `redact.py` (moved verbatim) and
+  `credential_shapes.py` (moved verbatim).
+- `tools/phonebook/redact.py` becomes a **re-export shim**, not a copy. This is
+  the load-bearing choice: the repo's own doctrine is "one definition, two
+  callers", and a transitional copy would be exactly the drift shape
+  `credential_shapes.py` was written to kill.
+- Rehome the redact tests, plus a new `test_credential_shapes.py`.
+- phonebook's `pyproject.toml` gains the leakguard dependency; the installer
+  installs every `tools/*` module that has a `pyproject.toml`.
+- `blast_radius.py` is **deferred to slice 2** — see "Not yet movable".
+
+### Slice 2 — land `rotator`
+- `tools/rotator/` with the `secret_rotator` package (~10k LOC src, ~11k LOC
+  tests) and `blast_radius.py`.
+- infra-manager's rotator becomes a pinned dependency. The `parents[2]`
+  path-math fallback at `secret_rotator/cli.py:101` and the literal-path
+  consumers are handled here.
+
+### Slice 3 — flip infra-manager, then delete
+- Repoint the 16 CI references, `gates.sh:57`, and the drift gate.
+- Only after the Pi runs the installed rotator: delete the in-repo copies.
+
+## Not yet movable
+
+`typesafe_blast_radius.py`'s *module* is stdlib-only and moves in slice 2, but
+its **test** does not:
+
+```
+tools/rotator/tests/test_typesafe_blast_radius.py
+  :16  from secret_rotator.schema import Consumer, Location, Provider, Verify
+  :342 from secret_rotator.cli import app
+```
+
+It cannot move ahead of the rotator package, so blast_radius lands with the
+rotator and is not a slice-1 candidate. Found by checking imports, not by
+assuming the docstring's claim extended to the tests.
+
+## Found while doing slice 1 — not fixed, deliberately
+
+`tools/phonebook/baseline_parse.py:32-54` defines a **third** `redact()`: a
+hand-rolled six-regex `_REDACT` list shadowing the canonical one. It is the same
+"two authoritative-looking copies of one rule" shape, and it is the weakest of
+the three.
+
+It is **not** folded in here, because canonical `redact` is not a superset:
+
+| pattern | `baseline_parse` | `leakguard.redact` |
+|---|---|---|
+| `sk-ant-…` | `{1,}` | `{20,}` |
+| `glpat-…` | `{1,}` | `{20,}` |
+| `glrt-…` | `{1,}` | `{20,}` |
+| base64 blob | `{20,}` | `{40,}` |
+| `ENV_SECRET_ASSIGNMENT` | absent | present |
+| `POSTGRES_CONNSTR` | absent | present |
+| `CF_API_TOKEN` | absent | present (FP-filtered) |
+
+Canonical is broader on 4 shapes and **narrower on base64**. Swapping it in
+would silently *reduce* scrubbing for 20–39 character base64 runs — a
+regression dressed as a cleanup, in the one function whose job is preventing
+values from reaching output. It needs its own change with its own test, not a
+drive-by in a migration slice.
+
+## Open, deliberately unresolved
+
+- Whether `phonebook.redact` keeps a shim indefinitely or is deleted at the end
+  of slice 2. The shim is what makes slice 1 safe; whether it is *also* the
+  end state is a call for after the rotator is consuming `leakguard` directly.
+- `phonebook use` (secret retrieval) stays Mac-only. Only the value-free
+  metadata verbs are portable, and nothing in this plan changes that.

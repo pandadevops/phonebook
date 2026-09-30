@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the phonebook Python package for the current user.
+# Install this repo's Python modules for the current user.
 #
 # Usage:
 #   bash scripts/install-phonebook.sh
@@ -8,14 +8,14 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
-INSTALL_DIR="${PHONEBOOK_INSTALL_DIR:-$REPO_ROOT/tools/phonebook}"
+INSTALL_DIR="${PHONEBOOK_INSTALL_DIR:-$REPO_ROOT}"
 PYTHON="${PYTHON:-python3}"
 
-if [[ ! -f "$INSTALL_DIR/pyproject.toml" ]]; then
-  echo "ERROR: phonebook package not found at $INSTALL_DIR" >&2
-  echo "       Set PHONEBOOK_INSTALL_DIR to a checkout containing tools/phonebook." >&2
-  exit 1
-fi
+# Install order is dependency order, not alphabetical: leakguard is the bottom
+# layer and phonebook's metadata declares a hard dependency on it. Installing
+# phonebook first makes pip try to resolve `leakguard` from PyPI, where it does
+# not exist, and the install fails. Add new modules to the END of this list.
+MODULES=(leakguard phonebook)
 
 if ! command -v "$PYTHON" >/dev/null 2>&1; then
   echo "ERROR: Python 3.11+ is required (selected interpreter: $PYTHON)" >&2
@@ -27,20 +27,33 @@ if ! "$PYTHON" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11)
   exit 1
 fi
 
+for module in "${MODULES[@]}"; do
+  if [[ ! -f "$INSTALL_DIR/tools/$module/pyproject.toml" ]]; then
+    echo "ERROR: module '$module' not found at $INSTALL_DIR/tools/$module" >&2
+    echo "       Set PHONEBOOK_INSTALL_DIR to a checkout containing tools/$module." >&2
+    exit 1
+  fi
+done
+
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 BIN_DIR="${PHONEBOOK_BIN_DIR:-$HOME/.local/bin}"
 VENV="$DATA_HOME/phonebook/venv"
 
 mkdir -p "$(dirname -- "$VENV")" "$BIN_DIR"
 "$PYTHON" -m venv "$VENV"
-"$VENV/bin/python" -m pip install --upgrade "$INSTALL_DIR"
-if [[ -e "$BIN_DIR/phonebook" && ! -L "$BIN_DIR/phonebook" ]]; then
-  echo "ERROR: refusing to replace non-symlink $BIN_DIR/phonebook" >&2
-  exit 1
-fi
-ln -sfn "$VENV/bin/phonebook" "$BIN_DIR/phonebook"
+for module in "${MODULES[@]}"; do
+  "$VENV/bin/python" -m pip install --upgrade "$INSTALL_DIR/tools/$module"
+done
+
+for script in phonebook; do
+  if [[ -e "$BIN_DIR/$script" && ! -L "$BIN_DIR/$script" ]]; then
+    echo "ERROR: refusing to replace non-symlink $BIN_DIR/$script" >&2
+    exit 1
+  fi
+  ln -sfn "$VENV/bin/$script" "$BIN_DIR/$script"
+done
 
 "$BIN_DIR/phonebook" --help >/dev/null
 
-echo "phonebook installed with $PYTHON from $INSTALL_DIR"
+echo "installed with $PYTHON from $INSTALL_DIR: ${MODULES[*]}"
 echo "Ensure $BIN_DIR is on PATH."

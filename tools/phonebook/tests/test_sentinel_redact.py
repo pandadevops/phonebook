@@ -1,4 +1,8 @@
-"""Sentinel redact test — prove helper stream is value-free."""
+"""Sentinel redact test — prove helper stream is value-free.
+
+The `SENTINEL` canary's own "redact must not scrub me" guard lives in
+`leakguard/tests/test_redact.py`, beside the `REDACT_PATTERNS` it protects.
+"""
 import os
 import subprocess
 import sys
@@ -6,17 +10,6 @@ import textwrap
 from pathlib import Path
 
 SENTINEL = "FAKE-PHONEBOOK-TEST-VALUE-7263782456"
-
-
-def test_sentinel_survives_redact():
-    """Guard test (P1-2): redact must NOT scrub the sentinel itself.
-    If a future regex change scrubs SENTINEL, the absence-assertions below
-    become tautological and silently always pass — this guard catches that."""
-    from phonebook.redact import redact
-    assert redact(SENTINEL) == SENTINEL, (
-        f"redact scrubbed SENTINEL — choose a different sentinel string "
-        f"and re-check against tools/phonebook/redact.py REDACT_PATTERNS"
-    )
 
 
 def test_sentinel_absent_from_helper_streams(tmp_path):
