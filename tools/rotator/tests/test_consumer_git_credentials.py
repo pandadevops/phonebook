@@ -127,6 +127,23 @@ def test_ssh_failure_raises(consumer: GitCredentialsConsumer):
             consumer.apply(c, "v")
 
 
+#: PATH for the simulated remote host in the `REMOTE_SHIM` tests below.
+#:
+#: The consumer ships this shim to a *remote* machine over SSH and runs it as
+#: `python3 -c ...`, so these tests must exec a real interpreter — mocking
+#: subprocess here would mean never exercising the shim at all.
+#:
+#: It has to be a realistic remote PATH. The previous literal, "/usr/bin:/bin",
+#: worked on the dev Mac only because macOS ships /usr/bin/python3 as an Xcode
+#: CLT stub. That is a property of the dev machine, not of the systems this
+#: rotator targets: the official Python container images install into
+#: /usr/local/bin, so in CI these four tests failed with
+#: `FileNotFoundError: 'python3'`. /usr/local/bin is on the default PATH of
+#: most Linux hosts too, so including it is the faithful simulation rather than
+#: a test-only accommodation.
+REMOTE_HOST_PATH = "/usr/local/bin:/usr/bin:/bin"
+
+
 def test_remote_shim_replaces_existing_line(tmp_path):
     """Exercise the REMOTE_SHIM logic against a local file (no SSH).
 
@@ -150,7 +167,7 @@ def test_remote_shim_replaces_existing_line(tmp_path):
             "CRED_SCHEME": "https",
             "CRED_HOST": "gitlab.pandaops.dev",
             "CRED_USER": "gitlab+deploy-token-4",
-            "PATH": "/usr/bin:/bin",
+            "PATH": REMOTE_HOST_PATH,
         },
         input="NEW-TOKEN",
         capture_output=True,
@@ -180,7 +197,7 @@ def test_remote_shim_appends_when_no_existing_line(tmp_path):
             "CRED_SCHEME": "https",
             "CRED_HOST": "gitlab.pandaops.dev",
             "CRED_USER": "gitlab+deploy-token-4",
-            "PATH": "/usr/bin:/bin",
+            "PATH": REMOTE_HOST_PATH,
         },
         input="NEW-TOKEN",
         capture_output=True,
@@ -207,7 +224,7 @@ def test_remote_shim_creates_file_when_missing(tmp_path):
             "CRED_SCHEME": "https",
             "CRED_HOST": "gitlab.pandaops.dev",
             "CRED_USER": "gitlab+deploy-token-4",
-            "PATH": "/usr/bin:/bin",
+            "PATH": REMOTE_HOST_PATH,
         },
         input="NEW-TOKEN",
         capture_output=True,
@@ -236,7 +253,7 @@ def test_remote_shim_empty_token_fails(tmp_path):
             "CRED_SCHEME": "https",
             "CRED_HOST": "gitlab.pandaops.dev",
             "CRED_USER": "gitlab+deploy-token-4",
-            "PATH": "/usr/bin:/bin",
+            "PATH": REMOTE_HOST_PATH,
         },
         input="",
         capture_output=True,
