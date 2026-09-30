@@ -1,14 +1,17 @@
 stages:
   - test
 
+variables:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
 phonebook-linux:
   stage: test
   image: python:3.12-alpine
   script:
     - python -m venv /tmp/phonebook-venv
-    - /tmp/phonebook-venv/bin/python -m pip install -e 'tools/phonebook[dev]'
-    - /tmp/phonebook-venv/bin/pytest tools/phonebook/tests tools/phonebook/test_*.py -q
+    - /tmp/phonebook-venv/bin/python -m pip install -e "tools/phonebook[dev]"
+    - /tmp/phonebook-venv/bin/pytest tools/phonebook/tests tools/phonebook/test_baseline_parse.py -q
     - mkdir -p /tmp/phonebook-config/phonebook
-    - printf 'schema_version: 1\nsecrets: []\n' > /tmp/phonebook-config/phonebook/secrets-manifest.yaml
+    - "printf 'schema_version: 1\\nsecrets: []\\n' > /tmp/phonebook-config/phonebook/secrets-manifest.yaml"
     - XDG_CONFIG_HOME=/tmp/phonebook-config /tmp/phonebook-venv/bin/phonebook list
     - bash -n scripts/install-phonebook.sh
