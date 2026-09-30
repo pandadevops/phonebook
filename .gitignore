@@ -5,3 +5,10 @@ __pycache__/
 build/
 dist/
 *.egg-info/
+
+# Secret rotator runtime state (PAN-354). Written by `secret-rotate` on every
+# run: per-secret state JSON and flock files. Machine-local, and a rotation
+# state file has no business in a commit — `git add -A` from the repo root
+# would otherwise sweep it in.
+tools/rotator/.state/
+tools/rotator/.state/*.lock
