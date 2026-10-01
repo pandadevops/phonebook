@@ -332,7 +332,45 @@ installed new-repo venv; manifest gates still live and still pass.
 - The old layout remains untouched on disk (canonical checkout's
   `tools/rotator/.venv`, old code) but nothing points at it anymore.
 
-**Sentinel proven in CI early (2026-09-30 ~21:10).** The manually created
+### Item 5 deployment — correction (2026-10-01): the runner repoint was incomplete
+
+The claim above that "nothing points at it anymore" was **wrong for the
+runner**. The runner plist's `ProgramArguments` still executed
+`$HOME/infra-manager/scripts/rotator-runner.sh` — the OLD script on the other
+lane's checkout — with only the `ROTATOR_REPO` env var added. Consequences,
+discovered from the first real calendar run (2026-10-01):
+
+- The Mac was asleep at 09:30; launchd coalesced the missed calendar event to
+  09:39 on wake. The tick ran from the OLD script, which honors `ROTATOR_REPO`
+  (so `REPO=~/rotator-run`) but assumes the old layout: it looked for
+  `~/rotator-run/tools/rotator/.venv` (deleted by !590), never activated
+  anything, and invoked base homebrew python → `ModuleNotFoundError:
+  secret_rotator`, cadence exit 1. **No rotation occurred** (safe failure —
+  both due items are skip-verdicts anyway), and the Pi5 manifest scp still ran.
+- The old script has no fail-loud guard and no operator notification: a failed
+  cadence pass is log-only. It also wrote the cadence stamp around the failed
+  pass, suppressing same-day retries. The NEW script's guards
+  (submodule-unpopulated FATAL, venv-missing FATAL, both with Telegram notify)
+  exist precisely because of this failure mode — they just weren't running.
+- **Fix (10:00 CST):** `ProgramArguments:2` →
+  `$HOME/rotator-run/scripts/rotator-runner.sh`, then bootout+bootstrap.
+- **Verified (10:04):** launchd-clean-env tick with `ROTATOR_REPO` +
+  `ROTATOR_CADENCE_HOUR` override → exit 0, `due 2 / rotated 0 / skipped 2`
+  (resend unsupported, psi in-flight), Pi5 sync done, cadence stamp rewritten
+  by the new script (which stamps after the pass). The submodule-unpopulated
+  FATAL guard was also proven live in the same session (a tick without
+  `ROTATOR_REPO` defaulted to the canonical checkout and refused loudly).
+- The plist's `StandardOutPath` (`/tmp/rotator-runner.*.log`) is vestigial:
+  the script logs to `~/Library/Logs/rotator-runner.log`. Empty `/tmp` logs are
+  expected, not a symptom.
+- **Known limitation:** cadence fires only when `date +%H` equals
+  `ROTATOR_CADENCE_HOUR` (9). If the Mac sleeps through the whole 9 o'clock
+  hour, launchd still runs the tick on wake but the hour-gate suppresses
+  cadence for that day (leak-buffer WatchPath rotations are unaffected).
+
+Lesson: an env-var-only repoint is not a repoint when the entrypoint script
+itself must change — verify the whole `ProgramArguments`, and verify a
+scheduled job's first real firing, not just its registration. The manually created
 pipeline 4670 (for 7ff87f9) ran `phonebook-sentinel-redact` — its first CI
 execution ever — and it passed against the pinned submodule. The "fires on
 next gitlink bump" caveat is moot; the job is proven. `deploy-atlas` stayed
