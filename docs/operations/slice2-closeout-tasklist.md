@@ -450,10 +450,21 @@ redaction behavior unchanged (20 labels).
   `provider.policy_template`) is pinned against the submodule's actual source so
   either side drifting breaks the gate instead of a rotation. Mutation-tested:
   renaming a template path to a missing file fails the gate.
+  **Correction:** it was authored and verified during item 6 but NOT actually
+  committed with !591 (only the suppression edit + pin bump landed there) — it
+  went onto main via !592 (merge commit `6cbd05c`, pipeline 4679 green). Caught
+  the same day: the worktree checkout back to main showed the file untracked.
 - **Production checkout parity after item 6:** `~/rotator-run` pulled to
   `561e80e`, submodule at `6213dd4`, shim confirmed gone from the installed
   package, audit + dry-run re-verified (same parity: skipped 2, nothing
   rotates). No bridge/runner code changed, no service restart needed.
+- **Live rotation state has a single owner now:** after the launchd repoints,
+  `~/rotator-run/tools/rotator/.state/` is the ONLY state the runner and bridge
+  touch. The 93-file copy left in the canonical `~/infra-manager` checkout is a
+  frozen snapshot of that moment — do not rotate from there and do not "restore"
+  from it without diffing timestamps first; the newer truth is `~/rotator-run`.
+  When the `feat/plane-linear-migration` lane eventually syncs main, its stale
+  `.state` is junk to delete, not data to preserve.
 - **claude-config frozen-mirror verification is now CI-proven:**
   `redact-regex-drift-check` (which fetches claude-config's
   `lib/phonebook_redact.py` with `GITLAB_API_READONLY_TOKEN` and compares by
