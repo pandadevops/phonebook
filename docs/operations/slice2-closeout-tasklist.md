@@ -346,6 +346,21 @@ the rotator `cli` endpoint (now `vendor/phonebook/tools/rotator/secret_rotator/c
 resolves. Until then the bot's rotator CLI surface is stale/broken on atlas.
 Pipeline 4670's `deploy-atlas` job (manual) is the deploy mechanism.
 
+**Pi5 bot-manager checked 2026-10-01 09:35 — NO migration impact.** Its
+deployment copy (`/home/d8vee/server_manager`, not a git repo, last touched
+2026-05-06, no `tools/` tree at all) still carries the pre-migration
+`services.yaml` with the old cli/manifest endpoint paths — but those never
+resolved on Pi5 even before the migration, and the container sets no
+`ROTATOR_*` env, so `ROTATOR_MODE` defaults to **disabled** and the plugin
+returns its friendly "wire me up" message. The rotator path designed for Pi5
+is `ROTATOR_MODE=http` → the rotator-bridge on the Mac, which IS repointed and
+verified. General staleness of that May deployment copy is pre-existing drift
+owned by backend-engineer/infra-engineer, not a phonebook-migration item.
+
+**Pi5 /tmp leftovers — RESOLVED by reboot:** Pi5 came back 2026-10-01 09:24;
+`/tmp` was cleared on boot. A `find` across `/tmp` and `/home/pi` found zero
+`pb-test-venv*` / `pb-e2e-*` remnants. Nothing else was waiting on Pi5.
+
 **Anomaly logged:** the !590 merge commit `7ff87f9` got NO push pipeline from
 GitLab (workflow rules allow main; no `[skip ci]`; `last_pipeline: None` ~25 min
 after merge — first time this has happened in this work). Manually created
@@ -419,11 +434,17 @@ redaction behavior unchanged (20 labels).
 
 ## Housekeeping
 
-> **Pi5 offline window:** host 192.168.0.245 is powered down at 20:00 CST nightly
-> (confirmed offline 2026-09-30 20:17). Any Pi5 work — the `/tmp` leftover cleanup
-> (`pb-test-venv*`, `pb-e2e-*`), Pi5-side verification, or anything hosted there — must
-> finish before 20:00 local. The CI runner is NOT on Pi5 (pipelines run while it is
-> dark), so GitLab pipelines are unaffected by this window.
+> **Pi5 offline window:** Pi5 (192.168.0.242) is powered down at 20:00 CST nightly
+> (confirmed offline 2026-09-30 20:17; back up 2026-10-01 09:24). Any Pi5 work —
+> Pi5-side verification or anything hosted there — must finish before 20:00 local.
+> The CI runner is NOT on Pi5 (pipelines run while it is dark), so GitLab pipelines
+> are unaffected by this window. (An earlier version of this note said .245 — that
+> is a different, unrelated host.)
+>
+> **RESOLVED 2026-10-01 09:30:** the `/tmp` leftovers (`pb-test-venv*`, `pb-e2e-*`)
+> needed no manual cleanup — Pi5 rebooted at 09:24 and `/tmp` was cleared on boot.
+> Full sweep (find across `/tmp` and `/home/pi`) found zero leftovers; disk 53% of
+> 470G. Nothing else was waiting on Pi5.
 ### Item 6 (shim deletion) — how it actually went
 
 - **"The two shims" was already half-stale.** Only one compat shim remained:
