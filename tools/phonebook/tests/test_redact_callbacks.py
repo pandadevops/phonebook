@@ -1,5 +1,5 @@
 """ENV_SECRET_ASSIGNMENT callback + detect_hits FP-filter tests (PAN-793 MR-1.5)."""
-from phonebook.redact import redact, detect_hits
+from leakguard.redact import redact, detect_hits
 
 
 def test_env_secret_preserves_key():
