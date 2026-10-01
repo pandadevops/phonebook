@@ -440,9 +440,9 @@ redaction behavior unchanged (20 labels).
   (the file moved into the phonebook repo in item 2, AFTER the old pin was cut —
   a latent gap the bump exposed, not a regression). Its justification strings
   enumerate credential-URL shapes, same class as `bash-leak-prevention.md`.
-  Lesson: the gate scanner scans tests/security itself, so a justification
-  comment containing the literal `scheme://user:token@host` shape trips it —
-  write justifications shape-free.
+  Lesson: the gate scanner scans docs too, so a justification comment that
+  spells out the URL-credential shape literally trips it — write
+  justifications shape-free (name the shape's label, never its text).
 - **policy_template resolution gate added** (the long-standing missing item):
   `tests/security/test_policy_template_resolution.py` — 3 tests, all 3 manifest
   entries must resolve manifest-relative into `tools/rotator/policies/` as JSON
