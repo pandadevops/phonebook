@@ -64,44 +64,64 @@ VERIFY: done.
 module under test resolves inside the intended repo. Add that to the tasklist
 checks for every remaining item.
 
-## 2. Re-home a value-free gate into the new repo  [MISSING COVERAGE]
+## 2. Re-home a value-free gate into the new repo  [DONE — `test_repo_value_free.py`]
 
-State: **the new repo has zero value-free coverage of its own 75 source files
-and 6 markdown files.**
+State: was **zero value-free coverage of its own 73 source files and 6 markdown
+files.** Now closed.
 
-- 6 gates in `test_manifest_value_free.py` skip in the new repo because the
-  manifest stayed in infra-manager. `test_manifest_contains_no_credential_material`
-  is among them.
-- `test_allowlisted_trees_value_free.py` was parked, not re-homed. The *property*
-  it guards is portable: tool docs and non-test source stay free of credential
-  material, using the canonical `leakguard.credential_shapes`.
-- The other two parked tests are correctly parked and stay in infra-manager:
-  - `test_allowlist_anchoring.py` — drives the real `pandaops.safety` plugin
-    against infra-manager's git common dir. No portable form.
-  - `test_schema_host_literal_sync.py` — reads infra-manager's `CLAUDE.md` fleet
-    table. No portable form.
+- 2a. DONE — `tools/rotator/tests/test_repo_value_free.py`, 5 tests. Placed in
+      `tools/rotator/tests/` (not `tools/leakguard/tests/`) because it needs
+      `git ls-files` and whole-repo scanning, and `leakguard` is the
+      dependency-free bottom layer whose tests must not reach for repo git state.
+      Imports the canonical `leakguard.credential_shapes`; copies nothing.
+- 2b. DONE — per-file suppression trade-off preserved verbatim and documented in
+      the docstring, as are the two non-portable halves that stay put.
+- 2c. DONE — mutation-tested **four** ways, three of them mine rather than the
+      subagent's, because a mutation test someone else ran is not evidence:
+      1. `ghp_…` planted in `tools/phonebook/readers.py` → fails, names file+line
+      2. `sk-…` planted in `docs/operations/pi5-install.md` → fails, names file+line
+      3. `ghp_…` planted in root `README.md` → fails (only after my scope widening)
+      4. `CREDENTIAL_SHAPES` truncated to 3 → the vacuity guard fires
 
-Sub-items:
-- 2a. Port the portable half: scan the new repo's tracked docs + non-test source.
-- 2b. Preserve the original's stated trade-off (suppressions are per-file, so
-      test fixtures are not line-gated). Do not silently widen or narrow it.
-- 2c. Mutation-test: plant a credential-shaped string, confirm the gate fails.
+Scope widened past what was handed to the subagent: it had left the three
+per-module `README.md` files out of scope, reasoning that the original gate only
+scanned "prose docs". All three are clean (0 hits), and they are the single most
+likely place a credential *example* gets pasted, since they document usage. A
+mutation planted in `README.md` is caught only because of this change. In scope
+now: **73 source + 7 markdown = 80 files.**
 
-VERIFY: gate green on the clean tree; fails when a shape is planted; the 6
-manifest skips remain skips with an accurate reason (not "honest").
+One gap I found and closed: nothing in the file would notice if
+`CREDENTIAL_SHAPES` were emptied upstream — every file would scan clean against
+zero patterns and the gate would report a perfect run. `leakguard`'s own suite
+asserts the label list strictly so a truncation is not silent overall, but a
+security gate should not depend on a sibling package's test to not be vacuous.
+`test_scope_is_nonvacuous` now asserts a shape-count floor (mutation 4).
 
-## 3. Correct the "6 honest skips" claims  [HONESTY]
+6 suppressions, each with a specific reason; `test_suppressions_are_not_stale`
+keeps them from rotting. The one a reviewer should actually eyeball is
+`.gitlab-ci.yml` (a `glpat-` positive control fed to `redact()` to prove masking
+fires). Fingerprinted, value never printed: tail is **strictly sequential**
+`23456789`, zero entropy, in a `redact()` self-check. Synthetic, as claimed.
 
-State: **I wrote this and it is false.** Appears in the MR !4 description and in
-a commit message. The skips are vacuous in this repo, not honest.
+The six `test_manifest_value_free.py` skips remain skips. They are *correct* as
+skips; what was wrong was calling them evidence (item 3).
 
-- 3a. MR !4 description — state what is actually true and where value-free
-      coverage lives.
-- 3b. `docs/architecture/migration-plan.md` — same correction.
-- 3c. Commit messages are immutable; the MR description and plan are the
-      correctable surfaces. Do not rewrite history.
+VERIFY: 862 passed / 6 skipped, all three modules. Was 857/6.
 
-VERIFY: grep both surfaces for "honest skip" — no unqualified claim remains.
+## 3. Correct the "6 honest skips" claims  [DONE]
+
+State: I wrote this and it was false. The skips are vacuous in this repo.
+
+- 3a. DONE — MR !4 description updated. Names the six, states that one of them is
+      `test_manifest_contains_no_credential_material`, and says plainly that
+      "honest" was a claim I made without checking what they skipped on.
+- 3b. DONE — `docs/architecture/migration-plan.md` corrected in place, with the
+      same correction and a pointer to the gate that closes the real gap.
+- 3c. Commit messages are immutable; MR description and plan are the correctable
+      surfaces. History not rewritten. The commit that adds the gate states the
+      correction in its own message, so the claim is corrected forward too.
+
+VERIFY: no unqualified "honest skip" claim remains on either surface.
 
 ## 4. Re-point infra-manager's manifest gates IN PLACE  [NOT A MOVE]
 
