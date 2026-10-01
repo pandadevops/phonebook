@@ -123,7 +123,7 @@ State: I wrote this and it was false. The skips are vacuous in this repo.
 
 VERIFY: no unqualified "honest skip" claim remains on either surface.
 
-## 4. Re-point infra-manager's manifest gates IN PLACE  [NOT A MOVE]
+## 4. Re-point infra-manager's manifest gates IN PLACE  [NOT A MOVE]  [DONE - infra-manager MR !588]
 
 State: **must not be deleted and cannot move.** The manifest gates are the only
 live checks on the real `secrets-manifest.yaml`, which stays in infra-manager.
@@ -179,7 +179,113 @@ Six CI jobs carry 32 references, plus the pre-commit gate and the manifest's
 VERIFY: infra-manager suite green on a clean tree, manifest gates actually run
 (count, do not assume), drift gate still catches a real divergence.
 
-## 5. Remove infra-manager's in-repo copies  [LAST]
+### What item 4 actually turned out to be
+
+Recorded because the tasklist's own scoping was wrong in four ways, and each
+changed what had to be done.
+
+**4d was worse than "the job stops running."** A `changes:` filter naming a
+deleted path matches nothing, so the job is not merely silent — GitLab creates no
+job at all, and `allow_failure: false` on an absent job reads as enforced.
+Separately, a **submodule bump reports the gitlink path itself**, so
+`vendor/phonebook/**/*` alone would not have matched either.
+
+**The submodule does not authenticate itself in CI (found by running it, not by
+reading it).** All six jobs failed on the first pipeline after the re-point:
+
+    fatal: could not read Username for 'https://gitlab.pandaops.dev'
+
+Both repos are private and a submodule clone does not automatically authenticate
+with `CI_JOB_TOKEN`. `GIT_SUBMODULE_STRATEGY` cannot fix this either — it clones
+at checkout time, before any job script runs, so there is nowhere to install a
+credential. Each job now calls a shared `.phonebook-submodule` snippet that
+installs an `insteadOf` rewrite, fails closed if the token is unset, and asserts
+`leakguard/redact.py` and `secret_rotator/cli.py` exist afterwards. Without that
+assertion a job whose clone silently yielded nothing would install nothing and
+pass vacuously — the exact failure mode this migration exists to prevent.
+
+**4g was not a path swap; the anchor could not reach submodules at all.**
+`insideRepoCheckout()` in safety.ts compared the candidate's **nearest** ancestor
+`.git` against ours. For anything under `vendor/phonebook` that is the
+submodule's own gitdir, so no submodule path could ever be allowlisted — the
+re-point would have "succeeded" while agents were still denied the source.
+Fixed by walking ancestors with a single-level `commonDirAt()`. Crossing a
+foreign `.git` is permitted only when its gitdir is managed by this repo (under
+`<ours>/.git/modules` or `/worktrees`, the signal git itself uses), because
+otherwise `git init` anywhere in the tree would inherit the manifest exemption.
+An undeclared nested clone and an unresolvable `.git` are both hard boundaries.
+
+The tasklist's closing question — *should the allowlist live in the repo and be
+generated from it?* — is **still open and now more pointed**. The plugin is not
+version-controlled, and the one test that would catch drift `pytest.skip()`s
+exactly where the plugin is absent. Neither fact changed.
+
+**The inventory was incomplete: 4 was not only CI.** Runtime consumers not
+listed here:
+
+  - `scripts/rotator-runner.sh` — a **live launchd agent** (daily 09:30, last run
+    2026-09-28), not just a CI job. It activated a venv at
+    `tools/rotator/.venv` (inside the directory item 5 deletes) and `cd`'d into
+    `tools/rotator` to run the CLI. The venv moves to `~/.cache/rotator/venv`: a
+    venv under `vendor/phonebook` would be destroyed by any submodule re-init
+    and cannot be tracked, so its breakage would be invisible until a rotation
+    silently failed.
+  - `scripts/install-phonebook.sh`, `scripts/revendor-phonebook-redact.sh`,
+    `scripts/generate_pattern_table.py` — all named the old paths. The re-vendor
+    script carried its own copy of 4e's weak regex; it now calls
+    `scripts/check_redact_drift.py`, so the script and the CI gate cannot
+    disagree about what parity means.
+
+**4e was confirmed exploitable, not merely fragile.** Dropping
+`ANTHROPIC_API_KEY` from the runtime list while leaving the name quoted in a
+comment gave the scrape 20 labels against the runtime list's 19 — and the job
+passed. `scripts/check_redact_drift.py` imports both sides and also refuses an
+empty mirror, because `exec_module` on a 0-byte file raises nothing and would
+otherwise degrade into "the vendored side has zero patterns" and blame the SoT
+for an empty download.
+
+### Correction to infra-manager commit 49c499d
+
+That commit recorded three gates as **additions** while the originals stayed in
+`tools/rotator/tests/` — each existed twice, and its message described a move
+that did not happen. Found because the duplicate's positive control tripped the
+allowlist gate. Fixed in `fa9f8bf`; the delta between old and new copies was
+only the intended edits.
+
+### Merge hazard, resolved
+
+`docs/lessons-learned.md` conflicted on merging `origin/main`. HEAD carried
+178-183; main carried 175-177 and 184-194. A side-pick loses 6 or 14 lessons —
+the exact loss Lessons 191 and 194 document. The union is 167-194 with no
+numbering gaps. Resolved by taking main's 22 lessons as the spine and grafting
+HEAD's six at numeric position. **Verified by content, not line count or
+ancestry:** 28/28 lesson bodies byte-identical to their source side, zero lost
+from either side, result equals the set union exactly.
+
+### Verification actually performed (not assumed)
+
+| check | result |
+|---|---|
+| retained gates `tests/security/` | 24 passed |
+| `tools/rotator/tests` + `tools/phonebook/tests` | 861 passed |
+| drift-checker self-comparison | OK, 20 labels |
+| `generate_pattern_table.py --check` | ok |
+| `.gitlab-ci.yml` parse, all 6 phonebook jobs | 9 jobs; 0 stale change-paths |
+| safety.ts allow/deny through the plugin | 14/14 |
+| rotator-runner guards (venv missing, submodule missing) | both refuse |
+| rotator-runner happy path vs 2026-09-28 log | identical output |
+
+The rotator count moved 738 -> 715 during item 4; 738-715=23 is exactly the
+8+6+9 tests in the three relocated gates.
+
+**Known coverage gap:** `scripts/generate_pattern_table.py` has no test
+referencing it in either repo; its guard and smoke path were exercised directly.
+That is a real gap, not a clean bill of health.
+
+**Not verifiable locally:** the authenticated submodule clone. Local credentials
+get 404 on `pandadevops/phonebook`, so only CI can prove that path.
+
+## 5. Remove infra-manager's in-repo copies  [LAST]  [MR !590, branch feat/phonebook-delete-in-tree-copies]
 
 State: not started. **Gated on 1-4.** 20 phonebook + 133 rotator tracked files.
 
@@ -192,7 +298,94 @@ State: not started. **Gated on 1-4.** 20 phonebook + 133 rotator tracked files.
 VERIFY: infra-manager green; `phonebook` + `secret-rotate` still run from the
 installed new-repo venv; manifest gates still live and still pass.
 
-## 6. Shim removal  [DECIDED: delete, per stated contracts]
+
+
+### Item 5 deployment (live rotator moved to the new layout, 2026-09-30 ~21:00 CST)
+
+**Chosen form: dedicated production checkout** (user decision). The canonical
+`~/infra-manager` checkout sits on another lane's branch
+(`feat/plane-linear-migration`, pre-!588) and was not touched.
+
+- New checkout: `~/rotator-run` — main @ `7ff87f9`, submodule pinned `795adc8`,
+  populated via the same HTTPS+keychain path local clones use.
+- Venv built at `~/.cache/rotator/venv` (exactly the runner script's own
+  fail-loud recipe); `secret_rotator` and `leakguard` both resolve inside the
+  pinned submodule.
+- **State migration was mandatory and was missed by the plan:** the CLI resolves
+  the state dir as `<manifest dir>/tools/rotator/.state`, so the fresh checkout
+  started with an EMPTY state dir — the dry-run therefore claimed
+  `psi-api-key-vm2` was 42 days overdue ("auto" verdict). Running `--auto` from
+  an empty state would have re-rotated live secrets. All 93 state+lock files
+  were copied (never read) from the canonical checkout before any `--auto` run.
+  Post-copy parity proven: the plan now reads `in-flight (resume manually)`,
+  skipped — identical to production.
+- **launchd repoints** (plists edited, then bootout+bootstrap):
+  - `dev.pandaops.rotator-runner` (daily 09:30 + leak-buffer WatchPath): added
+    `ROTATOR_REPO=/Users/d8vee/rotator-run`.
+  - `dev.pandaops.rotator-bridge` (uvicorn :8765): `ROTATOR_BIN` →
+    `~/.cache/rotator/venv/bin/secret-rotate`, `ProgramArguments` cd →
+    `~/rotator-run/tools/rotator-bridge`.
+- **Verified live:** bridge `/healthz` ok (`allow_rotate: false`), `POST /list`
+  returned 111 secrets through the new venv's `secret-rotate`. Runner is
+  registered with the 09:30 calendar; with current state it will skip both due
+  items (resend unsupported, psi in-flight) — parity, nothing rotates.
+- The old layout remains untouched on disk (canonical checkout's
+  `tools/rotator/.venv`, old code) but nothing points at it anymore.
+
+**Sentinel proven in CI early (2026-09-30 ~21:10).** The manually created
+pipeline 4670 (for 7ff87f9) ran `phonebook-sentinel-redact` — its first CI
+execution ever — and it passed against the pinned submodule. The "fires on
+next gitlink bump" caveat is moot; the job is proven. `deploy-atlas` stayed
+unplayed (manual by design; same precedent as pipeline 4606).
+
+**Atlas deployment flag (for infra-engineer):** item 5 repointed
+`bot_manager/services.yaml` — live runtime config read by the bot
+(`bot_manager/plugins/svc.py`) — so whichever atlas-side checkout the bot
+container mounts needs a pull of main + `git submodule update --init` before
+the rotator `cli` endpoint (now `vendor/phonebook/tools/rotator/secret_rotator/cli.py`)
+resolves. Until then the bot's rotator CLI surface is stale/broken on atlas.
+Pipeline 4670's `deploy-atlas` job (manual) is the deploy mechanism.
+
+**Anomaly logged:** the !590 merge commit `7ff87f9` got NO push pipeline from
+GitLab (workflow rules allow main; no `[skip ci]`; `last_pipeline: None` ~25 min
+after merge — first time this has happened in this work). Manually created
+pipeline 4670 for main's HEAD to force the proof. If pipelines silently stop
+being created after merges, that is an instance-side (sidekiq) issue, not a
+repo issue.
+
+### What item 5 found that the plan did not know
+
+**`tools/rotator/.state/` is LIVE and untracked, and it is the CLI's
+compiled-in default location.** `secret_rotator/cli.py:895` resolves the
+state dir as `<manifest dir>/tools/rotator/.state`; the manifest stays at
+infra-manager's root, so `tools/rotator/.state/` is where rotation state
+must live. It holds `psi-api-key-vm2.json` + its lock right now. It is
+gitignored, so `git rm` left it alone — but a wholesale `mv tools/rotator`
+would have destroyed it. Kept. Moving it later is a phonebook-repo CLI
+change plus a data migration, not a local deletion.
+
+**`bot_manager/services.yaml` (live runtime config) still pointed at the
+dying trees.** The tasklist's inventory missed it. Its rotator `cli`
+endpoint now names `vendor/phonebook/tools/rotator/secret_rotator/cli.py`,
+and its `manifest` endpoint named `tools/rotator/policies/manifest.yaml` —
+a path with **no entry in git history** (already stale before this
+migration) — now points at the real `secrets-manifest.yaml`.
+
+**`opencode/plugins/safety/index.ts` is a stale in-repo copy of the
+deployed plugin** — 162 lines behind `~/.config/opencode/plugins/safety.ts`
+before this, including everything from item 4g. The tasklist treated the
+plugin as out-of-repo only. It is synced now (repo copy ← deployed file,
+the verified runtime); if the deployed file is the real SoT, the repo copy
+must be re-synced on every change or it will drift silently again.
+
+**`phonebook-sentinel-redact` has never executed in CI.** Its `changes:`
+filter is gitlink/phonebook-tree based; every pipeline so far — MR or
+post-merge — carried no such diff, so the job was simply not created. It
+will fire on the next submodule bump, not before. Its command matches
+jobs that run green in shape, and the test passes locally against the
+pinned submodule — but "it would have run" is not "it ran".
+
+## 6. Shim removal  [DECIDED: delete, per stated contracts]  [DONE: phonebook MR !6 merged 6213dd4; infra-manager !591 merged 561e80e]
 
 `tools/phonebook/redact.py` and `tools/rotator/secret_rotator/credential_shapes.py`.
 
@@ -222,3 +415,50 @@ redaction behavior unchanged (20 labels).
 2 before 3 — the correction must describe the *fixed* state, not the broken one.
 4 before 5 — gates re-pointed before the paths they reference are deleted.
 5 before 6 — deleting the shim breaks infra-manager's rotator until 5 completes.
+
+
+## Housekeeping
+
+> **Pi5 offline window:** host 192.168.0.245 is powered down at 20:00 CST nightly
+> (confirmed offline 2026-09-30 20:17). Any Pi5 work — the `/tmp` leftover cleanup
+> (`pb-test-venv*`, `pb-e2e-*`), Pi5-side verification, or anything hosted there — must
+> finish before 20:00 local. The CI runner is NOT on Pi5 (pipelines run while it is
+> dark), so GitLab pipelines are unaffected by this window.
+### Item 6 (shim deletion) — how it actually went
+
+- **"The two shims" was already half-stale.** Only one compat shim remained:
+  `phonebook/redact.py` (phonebook repo). The rotator-side references died with
+  item 5's tree deletion (old `tools/rotator/secret_rotator/cli.py` imported
+  `phonebook.redact`; that file no longer exists anywhere).
+- **phonebook MR !6** (merged `6213dd4`): deleted the shim + its 3-test guard;
+  repointed the two redaction-semantics tests to `leakguard.redact` directly.
+  Suite 858 passed / 6 skipped — exactly prior 861 minus the 3 guard tests.
+- **infra-manager !591** (merged `561e80e`): pin bump 795adc8 → 6213dd4, stale
+  suppression dropped, new suppression added for
+  `vendor/phonebook/tools/rotator/tests/test_repo_value_free.py` — the phonebook
+  repo's OWN value-free gate, first visible to the consumer scanner at this pin
+  (the file moved into the phonebook repo in item 2, AFTER the old pin was cut —
+  a latent gap the bump exposed, not a regression). Its justification strings
+  enumerate credential-URL shapes, same class as `bash-leak-prevention.md`.
+  Lesson: the gate scanner scans docs too, so a justification comment that
+  spells out the URL-credential shape literally trips it — write
+  justifications shape-free (name the shape's label, never its text).
+- **policy_template resolution gate added** (the long-standing missing item):
+  `tests/security/test_policy_template_resolution.py` — 3 tests, all 3 manifest
+  entries must resolve manifest-relative into `tools/rotator/policies/` as JSON
+  arrays, and the loader contract (`repo_root or Path.cwd()`,
+  `provider.policy_template`) is pinned against the submodule's actual source so
+  either side drifting breaks the gate instead of a rotation. Mutation-tested:
+  renaming a template path to a missing file fails the gate.
+- **Production checkout parity after item 6:** `~/rotator-run` pulled to
+  `561e80e`, submodule at `6213dd4`, shim confirmed gone from the installed
+  package, audit + dry-run re-verified (same parity: skipped 2, nothing
+  rotates). No bridge/runner code changed, no service restart needed.
+- **claude-config frozen-mirror verification is now CI-proven:**
+  `redact-regex-drift-check` (which fetches claude-config's
+  `lib/phonebook_redact.py` with `GITLAB_API_READONLY_TOKEN` and compares by
+  importing both) went green in pipelines 4664 and 4670 — the one consumer
+  previously "not verifiable locally" is now verified in CI on every relevant
+  change.
+
+
