@@ -1,5 +1,5 @@
 import pytest
-from phonebook.redact import redact, REDACT_PATTERNS
+from leakguard.redact import redact, REDACT_PATTERNS
 
 
 def test_redact_anthropic_key():
