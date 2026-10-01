@@ -233,7 +233,28 @@ skipping. Left in infra-manager, where they do their real job.
 
 `test_manifest_value_free.py` is mixed: its two redactor tests are rotator
 properties and stay (one of them is finding #1); its six manifest scans skip
-honestly with `manifest not present at .../secrets-manifest.yaml`.
+because the manifest stayed in infra-manager
+(`manifest not present at .../secrets-manifest.yaml`).
+
+**Correction.** This paragraph originally said those six skips were "honest".
+That was wrong, and the word was doing a lot of unearned work. One of the six is
+`test_manifest_contains_no_credential_material` — the gate that keeps real values
+out of the manifest. A skip that skips the manifest's own credential check
+reports nothing about this repo; it is vacuous here, not honest. I wrote the
+claim without checking what the six actually skipped on.
+
+The gap that description concealed was real, though, and it was not a reporting
+nit: `test_allowlisted_trees_value_free.py` had been **parked rather than
+re-homed**, so this repo had no value-free coverage of its own 73 source files
+and 6 markdown files. That is now closed by
+`tools/rotator/tests/test_repo_value_free.py` (5 tests, mutation-tested: planting
+a `ghp_…` shape in rotator source, a `sk-…` shape in `docs/`, and a `ghp_…`
+shape in a per-module README each fail the gate naming file, line and shape).
+
+The manifest gates themselves are not lost. The manifest stays in infra-manager,
+so its gates stay there — they remain the only live checks on the real
+`secrets-manifest.yaml`. The six skips in this repo are correct *as skips*; what
+was wrong was calling them evidence.
 
 ## Found while doing slice 1 — not fixed, deliberately
 
