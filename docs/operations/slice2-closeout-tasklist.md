@@ -129,6 +129,38 @@ State: **must not be deleted and cannot move.** The manifest gates are the only
 live checks on the real `secrets-manifest.yaml`, which stays in infra-manager.
 They must be re-pointed where they are.
 
+### 4g. NEW — the real access control lives OUTSIDE the repo  [found during 4]
+
+`pandaops.safety` keeps `SECRET_PATH_ALLOWLIST` in
+`~/.config/opencode/plugins/safety.ts` — **not version-controlled**, and the
+in-repo drift test `pytest.skip()`s when the file is absent *because it is
+expected to be absent on CI runners*.
+
+That combination is a quiet failure of the worst kind, and it is the actual
+control rather than a test of it:
+
+- The allowlist hardcodes `tools/rotator/secret_rotator/`, `tools/rotator/tests/`
+  and `tools/phonebook/`. Slice 3 deletes all three.
+- Delete them and the plugin **denies agents read/write on the phonebook
+  source** — the same failure class as the original 20-block incident
+  (2026-09-27) that made the manifest unreadable and unenrollable.
+- CI cannot catch it: the drift test skips exactly where the plugin is missing.
+
+So the re-point is not optional polish, it is the migration's load-bearing
+security step, and it is the one step whose artifact is not in git. It must be
+re-pointed to the submodule paths (`vendor/phonebook/tools/…`) **and** the CI
+blind spot closed, or the gap moves rather than closes.
+
+Note the shape of this: the thing that enforces the value-free policy is
+machine state, checked by a test that skips on the one system where machine
+state does not exist. Worth asking whether the allowlist should live in the repo
+and be generated from it, rather than the reverse.
+
+### 4a–f. Repointing inventory
+
+Six CI jobs carry 32 references, plus the pre-commit gate and the manifest's
+`policy_template:` entries.
+
 - 4a. 18 `tools/phonebook` + 16 `tools/rotator` refs in `.gitlab-ci.yml`.
 - 4b. `gates.sh:51-81`; line 57's hint omits leakguard.
 - 4c. 3 `policy_template: tools/rotator/policies/…` manifest entries (72, 1910, 1961).
