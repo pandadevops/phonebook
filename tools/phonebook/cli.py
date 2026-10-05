@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-ALLOWED_VERBS = ("use", "where", "list", "coverage", "find")
+ALLOWED_VERBS = ("use", "where", "list", "coverage", "find", "doctor")
 REJECTED_VERBS = {"show", "get", "cat", "dump", "print", "export", "fetch", "read"}
 
 EXIT_OK = 0
@@ -108,6 +108,10 @@ def build_parser() -> argparse.ArgumentParser:
                             help="fuzzy-match a mental name to canonical key(s) (no values)")
     p_find.add_argument("-h", "--help", action="help", help="display usage message and exit")
     p_find.add_argument("term")
+    p_doctor = sub.add_parser("doctor", allow_abbrev=False, add_help=False,
+                              help="value-free health report: resolution layer, manifest "
+                                   "freshness vs main, SoT gaps, toolchain import check")
+    p_doctor.add_argument("-h", "--help", action="help", help="display usage message and exit")
     return parser
 
 
@@ -135,6 +139,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.verb == "find":
         from phonebook.resolve import cmd_find
         return cmd_find(args.manifest, args.term)
+    if args.verb == "doctor":
+        from phonebook.resolve import cmd_doctor
+        return cmd_doctor(args.manifest, args.phonebook)
     return EXIT_GENERIC
 
 

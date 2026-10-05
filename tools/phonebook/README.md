@@ -36,6 +36,22 @@ The CLI also accepts `PHONEBOOK_MANIFEST` and `PHONEBOOK_DOC`. Otherwise, when `
 
 Without XDG configuration, it preserves the existing repo-relative defaults. `--manifest` and `--phonebook` command-line options take precedence over environment variables.
 
+## Resolver shim, staleness warnings, and `doctor` (PAN-1090 hosts)
+
+On hosts with the `~/infra-manager` layout, `scripts/install-phonebook.sh` also writes the `~/.local/bin/phonebook` resolver shim (env-override > cwd-aware worktree > canonical). The shim template of record is the heredoc in that script; the shim resolves paths at call time, so re-run the installer after main-branch updates to refresh it:
+
+```bash
+bash "$HOME/phonebook/scripts/install-phonebook.sh"   # full install (venv + shim)
+PHONEBOOK_SHIM_ONLY=1 bash "$HOME/phonebook/scripts/install-phonebook.sh"   # shim refresh only (no pip, no network)
+```
+
+Two stderr-only safety nets (warnings never fail the command and never print secret material — comparisons use git object IDs, not contents):
+
+- **Stripped-vendor fallback.** If the resolved tools directory has no `phonebook/cli.py` (source-stripped vendor copy or unpopulated submodule), the shim falls back to the standalone source checkout at `$PHONEBOOK_FALLBACK_TOOLS` (default `~/phonebook/tools`) and prints a one-line notice. An explicit `PHONEBOOK_TOOLS` override is never second-guessed.
+- **Stale worktree warning.** When the cwd-aware layer selects a worktree's `secrets-manifest.yaml` / `docs/security/PHONEBOOK.md`, the shim compares the file's git blob at that worktree's HEAD with the main checkout's HEAD (`git rev-parse HEAD:<path>` in each) and flags the file as dirty when it differs from its own HEAD (`git hash-object`). Stale copies produce a loud `STALE ... set PHONEBOOK_MANIFEST=<canonical path> to pin` warning; stale worktree *code* makes the shim run the standalone checkout's copy instead (with a notice), so new verbs are never invisible behind an old snapshot.
+
+`phonebook doctor` is a value-free health report: which resolution layer picked the paths in use (shim provenance), freshness of the resolved manifest/doc vs the repo's main worktree (0 = current, uncommitted edits flagged `dirty`), manifest entries with no derivable source_of_truth (derivation rules: `vw_entry`→rbw, `sops`→sops), and whether the `secret-rotate` entry module imports (venv preferred; ok/broken, never a traceback). It reads metadata and git object IDs only — to consume a secret, use `phonebook use` as usual.
+
 ## Linux portability scope
 
 The installed package, help, and metadata-only commands such as `list` and `find` can run on Linux with a supplied manifest. This change does **not** make secret retrieval portable: `phonebook use` still requires the existing manifest source-of-truth policy and its configured reader (currently Mac-hosted rbw/SOPS assumptions). It does not install rbw, configure vault access, or enable Linux secret injection. Do not infer that Linux installation alone authorizes or supports retrieval of secrets on that host.
