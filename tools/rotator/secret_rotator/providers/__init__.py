@@ -84,6 +84,10 @@ def get_provider(kind: str) -> ProviderProtocol:
         from secret_rotator.providers.portainer import PortainerProvider
 
         return PortainerProvider()
+    if kind == "saas-oci":
+        from secret_rotator.providers.oci import OciAuthTokenProvider
+
+        return OciAuthTokenProvider()
     if kind == "ssh-postgres":
         from secret_rotator.providers.postgres import SshPostgresProvider
 

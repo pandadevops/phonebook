@@ -131,6 +131,35 @@ secret-rotate mint <name> --dry-run         # preview plan only
 secret-rotate mint <name> --force           # deliberate re-mint (OVERWRITES vault item)
 ```
 
+## OCI auth-token rotation (`saas-oci`)
+
+`saas-oci` is a supervised two-token rotation for OCI Container Registry.
+Oracle permits at most two auth tokens per user, so the provider fails closed
+unless preflight finds exactly one. It mints one replacement with the OCI CLI,
+validates it against the configured OCIR image using `crane`, distributes it,
+and deletes the old token only after all consumers and verifiers pass.
+
+The OCI CLI profile provides signed OCI API access. `admin_key_ref` points at
+the Vaultwarden item holding the current registry token, while that item's
+username field supplies the OCIR login name. On a partial distribution failure,
+`--resume` reads the already-minted value back from the first durable
+Vaultwarden consumer; it never creates a second replacement token. If no real
+consumer succeeded, the engine revokes the undelivered mint before retrying.
+
+The paired `ssh_docker_login` consumer sends the token only through SSH stdin to
+`docker login --password-stdin`. It stages a private temporary Docker config,
+performs an authenticated pull, atomically installs mode-0600 `config.json`, and
+pulls once more through the installed config. Do not replace its static remote
+reader with an SSH heredoc: a heredoc would consume stdin before Docker can read
+the token.
+
+Prerequisites: an authenticated OCI CLI profile, `crane`, `rbw`, SSH access to
+each Docker host, and exactly one active OCI auth token before starting. OCI
+auth-token and OCIR login behavior are documented by Oracle:
+
+- https://docs.oracle.com/en-us/iaas/tools/oci-cli/latest/oci_cli_docs/cmdref/iam/auth-token/create.html
+- https://docs.oracle.com/en-us/iaas/Content/Registry/Tasks/registrypullingimagesusingthedockercli.htm
+
 ## Minting net-new secrets (`generate` provider, PAN-896)
 
 `rotate` rotates *existing* secrets. `mint` *generates* a net-new one and distributes it
@@ -279,9 +308,11 @@ See design doc §10. Multi-channel notify → bulk migrate inventory (Phase 6, s
 | provider | `local` | `secret_rotator/providers/local.py` (legacy — existing entries) |
 | provider | `generate` | `secret_rotator/providers/generate.py` (PAN-896 — canonical mint via `rbw generate`) |
 | provider | `saas-cloudflare` | `secret_rotator/providers/cloudflare.py` |
+| provider | `saas-oci` | `secret_rotator/providers/oci.py` |
 | consumer | `sops` | `secret_rotator/consumers/sops_consumer.py` |
 | consumer | `manual` | `secret_rotator/consumers/manual.py` |
 | consumer | `gitlab-ci-var` | `secret_rotator/consumers/gitlab_ci_var.py` |
+| consumer | `ssh_docker_login` | `secret_rotator/consumers/ssh_docker_login.py` |
 | consumer | `render-env` | `secret_rotator/consumers/render_env.py` |
 | verifier | `noop` | `secret_rotator/verifiers/noop.py` |
 | verifier | `http_200` | `secret_rotator/verifiers/http.py` |

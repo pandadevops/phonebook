@@ -65,6 +65,10 @@ def get_consumer(kind: str) -> ConsumerProtocol:
         from secret_rotator.consumers.ssh_json_field import SshJsonFieldConsumer
 
         return SshJsonFieldConsumer()
+    if kind == "ssh_docker_login":
+        from secret_rotator.consumers.ssh_docker_login import SshDockerLoginConsumer
+
+        return SshDockerLoginConsumer()
     if kind == "vw_entry":
         from secret_rotator.consumers.vw_entry import VwEntryConsumer
 

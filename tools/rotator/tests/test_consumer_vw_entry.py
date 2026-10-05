@@ -4,8 +4,6 @@ from __future__ import annotations
 import subprocess
 from unittest.mock import patch
 
-import pytest
-
 from secret_rotator.consumers.vw_entry import VwEntryConsumer
 from secret_rotator.schema import Consumer
 
@@ -85,18 +83,36 @@ def test_existing_entry_uses_remove_add_readback(monkeypatch):
     monkeypatch.delenv("ROTATOR_VW_BIN", raising=False)
     c = Consumer(kind="vw_entry", vw_item_name="Existing Item")
     list_result = subprocess.CompletedProcess(args=[], returncode=0, stdout="Other\nExisting Item\nAnother\n", stderr="")
+    username_result = subprocess.CompletedProcess(args=[], returncode=0, stdout="registry-user\n", stderr="")
+    old_value_result = subprocess.CompletedProcess(args=[], returncode=0, stdout="oldval\n", stderr="")
     rm_result = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
     add_result = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
     readback = subprocess.CompletedProcess(args=[], returncode=0, stdout="newval\n", stderr="")
     with patch("shutil.which", return_value="rbw"), \
-         patch("subprocess.run", side_effect=[list_result, rm_result, add_result, readback]) as mrun:
+         patch(
+             "subprocess.run",
+             side_effect=[
+                 list_result,
+                 username_result,
+                 old_value_result,
+                 rm_result,
+                 add_result,
+                 readback,
+             ],
+         ) as mrun:
         s, label = VwEntryConsumer().apply(c, "newval")
     assert s == "ok"
     assert label == "vw://Existing Item#password"
-    # call order: list, remove, add, get
-    assert mrun.call_args_list[1].args[0] == ["rbw", "remove", "Existing Item"]
-    assert mrun.call_args_list[2].args[0] == ["rbw", "add", "Existing Item"]
-    assert mrun.call_args_list[3].args[0] == ["rbw", "get", "Existing Item"]
+    # call order: list, read username, read old password, remove, add, get.
+    assert mrun.call_args_list[1].args[0] == [
+        "rbw", "get", "--field", "username", "Existing Item"
+    ]
+    assert mrun.call_args_list[2].args[0] == ["rbw", "get", "Existing Item"]
+    assert mrun.call_args_list[3].args[0] == ["rbw", "remove", "Existing Item"]
+    assert mrun.call_args_list[4].args[0] == [
+        "rbw", "add", "Existing Item", "registry-user"
+    ]
+    assert mrun.call_args_list[5].args[0] == ["rbw", "get", "Existing Item"]
 
 
 def test_missing_entry_uses_add_verb(monkeypatch):
@@ -150,11 +166,39 @@ def test_existing_entry_remove_failure_aborts_before_add(monkeypatch):
     monkeypatch.delenv("ROTATOR_VW_BIN", raising=False)
     c = Consumer(kind="vw_entry", vw_item_name="Existing")
     list_result = subprocess.CompletedProcess(args=[], returncode=0, stdout="Existing\n", stderr="")
+    username_result = subprocess.CompletedProcess(args=[], returncode=0, stdout="user\n", stderr="")
+    old_value_result = subprocess.CompletedProcess(args=[], returncode=0, stdout="old\n", stderr="")
     rm_fail = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="busy")
     with patch("shutil.which", return_value="rbw"), \
-         patch("subprocess.run", side_effect=[list_result, rm_fail]) as mrun:
+         patch(
+             "subprocess.run",
+             side_effect=[list_result, username_result, old_value_result, rm_fail],
+         ) as mrun:
         s, msg = VwEntryConsumer().apply(c, "v")
     assert s == "fail"
     assert "remove exit 1" in msg
-    # only 2 calls: list + remove. No add attempted.
-    assert len(mrun.call_args_list) == 2
+    # list + metadata reads + remove. No add attempted.
+    assert len(mrun.call_args_list) == 4
+
+
+def test_existing_entry_add_failure_restores_password_and_username(monkeypatch):
+    monkeypatch.delenv("ROTATOR_VW_BIN", raising=False)
+    c = Consumer(kind="vw_entry", vw_item_name="Existing")
+    results = [
+        subprocess.CompletedProcess(args=[], returncode=0, stdout="Existing\n", stderr=""),
+        subprocess.CompletedProcess(args=[], returncode=0, stdout="registry-user\n", stderr=""),
+        subprocess.CompletedProcess(args=[], returncode=0, stdout="old-value\n", stderr=""),
+        subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+        subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="write failed"),
+        subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
+    ]
+    with patch("shutil.which", return_value="rbw"), patch(
+        "subprocess.run", side_effect=results
+    ) as run:
+        status, message = VwEntryConsumer().apply(c, "new-value")
+
+    assert status == "fail"
+    assert "original restored" in message
+    restore = run.call_args_list[-1]
+    assert restore.args[0] == ["rbw", "add", "Existing", "registry-user"]
+    assert restore.kwargs["input"] == "old-value\n"
