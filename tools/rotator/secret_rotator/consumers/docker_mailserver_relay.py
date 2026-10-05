@@ -95,11 +95,14 @@ def _vault_username(item_name: str, runner=None) -> str:
     exactly-matching item is returned. `user` is non-secret metadata; the
     password being rotated still travels exclusively on the SSH stdin pipe.
     """
-    binary = os.environ.get("ROTATOR_VW_BIN") or shutil.which("rbw")
-    if not binary:
-        raise RuntimeError("docker_mailserver_relay requires rbw for username lookup")
     if runner is None:
         runner = subprocess.run
+        binary = os.environ.get("ROTATOR_VW_BIN") or shutil.which("rbw")
+        if not binary:
+            raise RuntimeError("docker_mailserver_relay requires rbw for username lookup")
+    else:
+        # Injected runner (tests): the real binary is never invoked.
+        binary = os.environ.get("ROTATOR_VW_BIN") or "rbw"
     result = runner(
         [binary, "list", "--raw"], capture_output=True, text=True, check=False, timeout=20
     )

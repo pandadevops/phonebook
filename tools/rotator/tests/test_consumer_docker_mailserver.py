@@ -240,6 +240,18 @@ def test_vault_username_missing_rbw_binary_fails_closed(monkeypatch):
             relay_mod._vault_username(VAULT_ITEM)
 
 
+def test_vault_username_injected_runner_needs_no_local_rbw(monkeypatch):
+    """CI runners have no rbw binary. An injected runner (tests) must not be
+    gated on `shutil.which("rbw")` — that made the suite pass on the operator
+    Mac and fail on Linux CI (pipeline 4779)."""
+    monkeypatch.delenv("ROTATOR_VW_BIN", raising=False)
+    with patch("shutil.which", return_value=None):
+        entries = [{"id": "1", "name": VAULT_ITEM, "user": "ocid1.user.oc1..fake"}]
+        result = relay_mod._vault_username(VAULT_ITEM,
+                                           runner=lambda argv, **kw: _raw_listing(entries))
+    assert result == "ocid1.user.oc1..fake"
+
+
 def test_relay_vault_path_resolves_username_and_emits_no_secret():
     """End-to-end vault path: resolved `user` metadata lands in the remote env
     (NOT the literal string `None` from consumer.relay_username), and the
