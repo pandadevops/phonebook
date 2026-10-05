@@ -56,6 +56,21 @@ class VwEntryConsumer:
         env["EDITOR"] = "cp /dev/stdin"
 
         exists = self._entry_exists(bin_name, item, env)
+        username: str | None = None
+        old_value: str | None = None
+
+        # remove+add must preserve metadata required by downstream consumers.
+        # OCIR in particular stores the registry username alongside the auth
+        # token. Capture both fields before the destructive remove so an add
+        # failure can restore the original item in the same process.
+        if exists and os.path.basename(bin_name) == "rbw":
+            username_result = self._get_field(bin_name, item, "username", env)
+            if username_result is None:
+                return "fail", "cannot read existing Vaultwarden username; refusing remove"
+            username = username_result or None
+            old_value = self._get_field(bin_name, item, "password", env)
+            if old_value is None:
+                return "fail", "cannot read existing Vaultwarden password; refusing remove"
 
         if exists:
             try:
@@ -70,6 +85,8 @@ class VwEntryConsumer:
 
         if consumer.vw_field == "password":
             cmd = [bin_name, "add", item]
+            if username:
+                cmd.append(username)
         else:
             # Pre-existing concern: rbw add has no --notes flag. Notes-field
             # path is unreachable in current rotator usage; left as-is for now.
@@ -88,7 +105,14 @@ class VwEntryConsumer:
             return "fail", f"{bin_name} add timed out"
         if proc.returncode != 0:
             if exists:
-                return "fail", f"VAULT WRITE FAILED — entry removed but add failed: {bin_name} add exit {proc.returncode}: {proc.stderr.strip()[:200]}"
+                restored = self._restore_existing(
+                    bin_name, item, username, old_value, env
+                )
+                suffix = "original restored" if restored else "ORIGINAL RESTORE FAILED"
+                return "fail", (
+                    f"VAULT WRITE FAILED — {suffix}: {bin_name} add exit "
+                    f"{proc.returncode}: {proc.stderr.strip()[:200]}"
+                )
             return "fail", f"{bin_name} add exit {proc.returncode}: {proc.stderr.strip()[:200]}"
 
         # Readback assert — only for password field (notes readback different shape).
@@ -99,13 +123,85 @@ class VwEntryConsumer:
                     capture_output=True, text=True, env=env, timeout=15,
                 )
             except subprocess.TimeoutExpired:
-                return "fail", f"readback timed out — vault state unverified"
+                return "fail", "readback timed out — vault state unverified"
             if got_proc.returncode != 0:
                 return "fail", f"readback failed: {bin_name} get exit {got_proc.returncode}"
             if got_proc.stdout.rstrip("\n") != new_value:
-                return "fail", "readback mismatch — vault write may be corrupted"
+                restored = False
+                if exists:
+                    # Remove the mismatched replacement, then restore the prior
+                    # password+username captured before mutation.
+                    subprocess.run(
+                        [bin_name, "remove", item],
+                        capture_output=True,
+                        text=True,
+                        env=env,
+                        timeout=30,
+                    )
+                    restored = self._restore_existing(
+                        bin_name, item, username, old_value, env
+                    )
+                suffix = "original restored" if restored else "vault state unverified"
+                return "fail", f"readback mismatch — {suffix}"
 
         return "ok", target_label
+
+    def read_current(self, consumer: Consumer) -> str | None:
+        """Return the current password in memory for provider identity probes."""
+        if not consumer.vw_item_name or consumer.vw_field != "password":
+            return None
+        bin_name = os.environ.get("ROTATOR_VW_BIN") or self._pick_binary()
+        if not bin_name:
+            return None
+        env = os.environ.copy()
+        return self._get_field(bin_name, consumer.vw_item_name, "password", env)
+
+    @staticmethod
+    def _get_field(bin_name: str, item: str, field: str, env: dict) -> str | None:
+        if os.path.basename(bin_name) != "rbw":
+            return None
+        cmd = [bin_name, "get", item]
+        if field != "password":
+            cmd = [bin_name, "get", "--field", field, item]
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=15,
+            )
+        except subprocess.TimeoutExpired:
+            return None
+        if result.returncode != 0:
+            return None
+        return result.stdout.rstrip("\n")
+
+    @staticmethod
+    def _restore_existing(
+        bin_name: str,
+        item: str,
+        username: str | None,
+        old_value: str | None,
+        env: dict,
+    ) -> bool:
+        if old_value is None or os.path.basename(bin_name) != "rbw":
+            return False
+        cmd = [bin_name, "add", item]
+        if username:
+            cmd.append(username)
+        try:
+            result = subprocess.run(
+                cmd,
+                input=old_value + "\n",
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            return False
+        return result.returncode == 0
 
     @staticmethod
     def _entry_exists(bin_name: str, item: str, env: dict) -> bool:

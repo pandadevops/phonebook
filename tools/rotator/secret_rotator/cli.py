@@ -400,15 +400,17 @@ def cmd_audit_backfill_locations(
         consumers = entry.get("consumers", [])
         locs = _derive_locations_from_consumers(consumers, name=name)
         has_mac_sot = any(
-            l.get("host") == "mac"
-            and l.get("format") in {"rbw", "sops"}
-            and l.get("role") == "source_of_truth"
-            for l in locs
+            location.get("host") == "mac"
+            and location.get("format") in {"rbw", "sops"}
+            and location.get("role") == "source_of_truth"
+            for location in locs
         )
         if has_mac_sot:
             summary_pass += 1
-            for l in locs:
-                bits = " ".join(f"{k}={v}" for k, v in l.items() if v is not None)
+            for location in locs:
+                bits = " ".join(
+                    f"{k}={v}" for k, v in location.items() if v is not None
+                )
                 typer.echo(f"PASS {name}: {bits}")
             if apply:
                 entry["locations"] = locs
@@ -465,7 +467,6 @@ def cmd_audit_consumers(
     from secret_rotator.audit_consumers import (
         audit_coverage,
         audit_ssh_env_consumers,
-        audit_unmanaged_env_vars,
     )
 
     src = manifest or find_manifest_path()
@@ -575,8 +576,9 @@ def cmd_audit_regen_phonebook(
             last = s.get("last_rotated") or "—"
             locs = s.get("locations") or []
             loc_str = "<br>".join(
-                f"`host={l.get('host')} format={l.get('format')} role={l.get('role')}`"
-                for l in locs
+                f"`host={location.get('host')} format={location.get('format')} "
+                f"role={location.get('role')}`"
+                for location in locs
             ) or "_(none)_"
             doc = s.get("consumers_doc") or "—"
             lines.append(f"| `{name}` | {last} | {loc_str} | {doc} |")
@@ -934,6 +936,7 @@ def cmd_rotate(
         "saas-anthropic-managed",
         "saas-render-admin",
         "saas-resend",
+        "saas-oci",
         "ssh-postgres",
     } | MANUAL_PROVIDER_KINDS
     if secret.provider.kind not in supported_kinds:
@@ -1116,6 +1119,7 @@ def cmd_rotate_due(
         "saas-anthropic-admin",
         "saas-anthropic-managed",
         "saas-render-admin",
+        "saas-oci",
     }
 
     manifest_path = manifest or find_manifest_path()
@@ -1153,6 +1157,8 @@ def cmd_rotate_due(
         # live rotation has proven the write path. Operator-gated, period.
         if any(c.kind == "omada_password" for c in s.consumers):
             verdict = "operator-gated (omada live)"
+        if any(c.kind == "ssh_docker_login" for c in s.consumers):
+            verdict = "operator-gated (docker auth live)"
         existing = load_state(state_dir, s.name)
         if existing and existing.step not in {"done", "aborted"}:
             verdict = "in-flight (resume manually)"

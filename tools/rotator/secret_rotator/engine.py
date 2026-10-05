@@ -22,7 +22,6 @@ from __future__ import annotations
 import logging
 from datetime import date
 from pathlib import Path
-from typing import Optional
 
 import yaml
 
@@ -126,8 +125,12 @@ class RotationEngine:
                 "Re-paste the SAME key you already created at the provider — do NOT mint a new one."
             )
         try:
-            new_value = self._step_create(secret, state)
-            self._step_distribute(secret, state, new_value)
+            new_value = self._resume_or_create(secret, state, resume=resume)
+            try:
+                self._step_distribute(secret, state, new_value)
+            except Exception:
+                self._rollback_undistributed_mint(secret, state)
+                raise
             self._step_verify(secret, state, new_value)
             self._step_revoke(secret, state)
             self._step_done(secret, state)
@@ -145,6 +148,74 @@ class RotationEngine:
         self._finalize_post_step_done(secret)
 
         return state
+
+    def _resume_or_create(self, secret: Secret, state: State, *, resume: bool) -> str:
+        """Recover a durable one-time value on resume instead of minting again.
+
+        Providers such as OCI return a token value exactly once. Once the first
+        durable consumer (normally Vaultwarden) succeeds, a later consumer or
+        verifier failure must resume from that copy. If a process stopped after
+        mint but before any durable consumer succeeded, revoke the orphaned mint
+        before allowing one replacement mint.
+        """
+        provider = get_provider(secret.provider.kind)
+        if not resume or not state.new_key_id or not hasattr(provider, "recover_new_value"):
+            return self._step_create(secret, state)
+
+        durable_success = any(
+            r.kind != "rotation_log" and r.status == "ok"
+            for r in state.consumer_results
+        )
+        if durable_success:
+            value = provider.recover_new_value(secret.provider, state.new_key_id)
+            state.touch("created")
+            state.error = None
+            save_state(self.state_dir, state)
+            log.info(
+                "[%s] resumed existing key_id=%s from durable consumer; no mint",
+                secret.name,
+                state.new_key_id,
+            )
+            return value
+
+        if hasattr(provider, "rollback_new"):
+            orphan_id = state.new_key_id
+            provider.rollback_new(secret.provider, orphan_id)
+            state.new_key_id = None
+            state.error = None
+            state.consumer_results = []
+            state.verify_results = []
+            state.touch("pending")
+            save_state(self.state_dir, state)
+            log.info(
+                "[%s] revoked undelivered key_id=%s before replacement mint",
+                secret.name,
+                orphan_id,
+            )
+        return self._step_create(secret, state)
+
+    def _rollback_undistributed_mint(self, secret: Secret, state: State) -> None:
+        """Revoke a new provider token when zero non-log consumers succeeded.
+
+        Once any real consumer has the new value, the safe path is resume: old
+        and new stay active and the durable first consumer supplies the one-time
+        value. With zero successful consumers, the new token is an orphan and
+        can be revoked immediately without breaking a destination.
+        """
+        if not state.new_key_id:
+            return
+        if any(
+            r.kind != "rotation_log" and r.status == "ok"
+            for r in state.consumer_results
+        ):
+            return
+        provider = get_provider(secret.provider.kind)
+        if not hasattr(provider, "rollback_new"):
+            return
+        provider.rollback_new(secret.provider, state.new_key_id)
+        state.new_key_id = None
+        state.touch("pending")
+        save_state(self.state_dir, state)
 
     def _finalize_post_step_done(self, secret: "Secret") -> None:
         """Sequence: update_manifest → regen_phonebook → commit_credential_docs.
@@ -181,7 +252,7 @@ class RotationEngine:
         # Validate plugin registration without invoking side effects.
         get_provider(secret.provider.kind)
         for c in secret.consumers:
-            consumer = get_consumer(c.kind)  # validates registration
+            get_consumer(c.kind)  # validates registration
             label = (
                 c.keychain_service or c.vw_item_name or c.host
                 or c.env_path or c.log_file or c.service_id or "(no-target)"
@@ -241,7 +312,7 @@ class RotationEngine:
         state.new_key_id = new_key_id
         state.touch("created")
         save_state(self.state_dir, state)
-        log.info("[%s] created new value (key_id=%s, %d chars)", secret.name, new_key_id, len(new_value))
+        log.info("[%s] created new value (key_id=%s)", secret.name, new_key_id)
         return new_value
 
     def _step_distribute(self, secret: Secret, state: State, new_value: str) -> None:
@@ -262,6 +333,17 @@ class RotationEngine:
                         status, target = consumer.apply(c, new_value, dry_run=self.dry_run, repo_root=self.repo_root)
                     else:
                         status, target = consumer.apply(c, new_value, dry_run=self.dry_run)
+                    if status == "fail":
+                        results.append(ConsumerResult(
+                            kind=c.kind,
+                            target="",
+                            status="fail",
+                            error=target,
+                        ))
+                        distribute_exc = EngineError(
+                            f"{c.kind} consumer reported failure: {target}"
+                        )
+                        break
                     results.append(ConsumerResult(kind=c.kind, target=target, status=status))
                 except Exception as e:
                     results.append(ConsumerResult(kind=c.kind, target="", status="fail", error=str(e)))

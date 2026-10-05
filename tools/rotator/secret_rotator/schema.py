@@ -51,6 +51,7 @@ ConsumerKind = Literal[
     "gitlab_webhook",    # PUT GitLab project webhook token via API (PAN-1090, subsumes services/herb-court/reconcile.py).
     "vault_kv",          # PUT/PATCH a field in a HashiCorp Vault KV-v2 secret via HTTP API (PAN-1106).
     "ssh_json_field",    # set one top-level key in a remote JSON cache file over SSH+stdin (PAN-1113). Original use case (artemis tg-skill-router HTTP-receiver secrets.json) decommissioned 2026-06-25; consumer kept generic.
+    "ssh_docker_login",  # atomically replace remote Docker registry auth over SSH+stdin, then verify with a pull.
 ]
 
 ProviderKind = Literal[
@@ -130,6 +131,13 @@ class Consumer(BaseModel):
     # ssh_json_field (PAN-1113) — set one top-level key in a remote JSON file
     json_path: Optional[str] = None    # remote JSON file path (e.g. ~/.cache/tg-skill-router/secrets.json)
     json_field: Optional[str] = None   # top-level key to set to the rotated value
+    # ssh_docker_login — stage Docker auth in a temporary config, verify an
+    # authenticated pull, then atomically install config.json. The password is
+    # SSH stdin only; registry/username/image are non-secret command metadata.
+    docker_registry: Optional[str] = None
+    docker_username_ref: Optional[str] = None  # vw://item[#username] | env://VAR
+    docker_verify_image: Optional[str] = None
+    docker_config_path: Optional[str] = None
     # PAN-815 — render new value into a larger string before writing to env_path.
     # Placeholder is the literal `{value}`. Used for URL-embedded credentials
     # (e.g. DATABASE_URL=postgresql://user:{value}@host:port/db) where the env
@@ -315,6 +323,16 @@ class Provider(BaseModel):
     portainer_base_url: Optional[str] = None  # e.g. https://192.168.0.242:9000
     portainer_username: Optional[str] = None  # admin username; if absent, read from vault item's username field
     portainer_tls_verify: Optional[bool] = None  # default False (homelab self-signed)
+    # saas-oci — OCI IAM auth-token lifecycle + OCIR validation. admin_key_ref
+    # points at the durable VW item holding the current token; its username
+    # field is used for OCIR login unless oci_username_ref is explicit.
+    oci_profile: str = "DEFAULT"
+    oci_auth: Optional[Literal["api_key", "security_token"]] = None
+    oci_config_file: Optional[str] = None
+    oci_user_id: Optional[str] = None
+    oci_username_ref: Optional[str] = None
+    oci_registry: Optional[str] = None
+    oci_verify_image: Optional[str] = None
     # ssh-postgres — ALTER ROLE rotation via SSH + psycopg2
     pg_host: Optional[str] = None          # DB host IP / hostname
     pg_port: int = 5432
@@ -457,20 +475,26 @@ class Secret(BaseModel):
 # PAN-762 step 7 — Manifest-level invariant helpers.
 def _has_mac_sot(secret) -> bool:
     return any(
-        l.host == "mac" and l.format in {"rbw", "sops"} and l.role == "source_of_truth"
-        for l in secret.locations
+        location.host == "mac"
+        and location.format in {"rbw", "sops"}
+        and location.role == "source_of_truth"
+        for location in secret.locations
     )
 
 
 def _ssh_key_paired_with_hostname_var(secret) -> Optional[str]:
     """Return offending var name when an ssh_key location and an env_var with
     HOST/HOSTNAME in its name coexist (reveals key↔host pairing). Else None."""
-    has_ssh = any(l.format == "ssh_key" for l in secret.locations)
+    has_ssh = any(location.format == "ssh_key" for location in secret.locations)
     if not has_ssh:
         return None
-    for l in secret.locations:
-        if l.format == "env_var" and l.var and re.search(r"HOST|HOSTNAME", l.var, re.IGNORECASE):
-            return l.var
+    for location in secret.locations:
+        if (
+            location.format == "env_var"
+            and location.var
+            and re.search(r"HOST|HOSTNAME", location.var, re.IGNORECASE)
+        ):
+            return location.var
     return None
 
 
