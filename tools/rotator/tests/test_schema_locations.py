@@ -57,6 +57,29 @@ def test_location_env_var_consumer():
     assert loc.var == "ANTHROPIC_API_KEY"
 
 
+def test_location_accepts_awayserver01_host():
+    # awayserver01 — Docker Mailserver host (OCI x86, 141.148.91.102); the
+    # oci-email-delivery-agency-smtp flat_file consumer lives there.
+    loc = Location(
+        host="awayserver01",
+        format="flat_file",
+        role="consumer",
+        path="/srv/incoming-mail/config/postfix-sasl-password.cf",
+    )
+    assert loc.host == "awayserver01"
+    assert loc.format == "flat_file"
+
+
+def test_location_still_rejects_unknown_host():
+    with pytest.raises(ValidationError, match="host"):
+        Location(
+            host="not-a-real-host",  # type: ignore[arg-type]
+            format="rbw",
+            role="source_of_truth",
+            vault_item="x",
+        )
+
+
 def test_location_rejects_value_field():
     with pytest.raises(ValidationError, match="forbidden"):
         Location(

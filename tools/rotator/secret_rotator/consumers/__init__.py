@@ -69,6 +69,14 @@ def get_consumer(kind: str) -> ConsumerProtocol:
         from secret_rotator.consumers.ssh_docker_login import SshDockerLoginConsumer
 
         return SshDockerLoginConsumer()
+    if kind == "docker_mailserver_account":
+        from secret_rotator.consumers.docker_mailserver_account import DockerMailserverAccountConsumer
+
+        return DockerMailserverAccountConsumer()
+    if kind == "docker_mailserver_relay":
+        from secret_rotator.consumers.docker_mailserver_relay import DockerMailserverRelayConsumer
+
+        return DockerMailserverRelayConsumer()
     if kind == "vw_entry":
         from secret_rotator.consumers.vw_entry import VwEntryConsumer
 
