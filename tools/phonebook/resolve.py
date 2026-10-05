@@ -360,3 +360,225 @@ def cmd_coverage(manifest_path: Path) -> int:
                 miss += 1
     print(f"\nsummary: misses={miss}")
     return EXIT_OK
+
+
+# --- doctor: value-free health report -----------------------------------------
+
+def _git_out(args: list[str], cwd: Path | None = None) -> str | None:
+    """Read-only git query → stripped stdout, or None on any failure.
+
+    Never raises, never surfaces stderr content (git errors are path/hint
+    material only; callers decide how to phrase findings)."""
+    import subprocess
+    try:
+        r = subprocess.run(["git", *args], capture_output=True, text=True, timeout=10,
+                           cwd=str(cwd) if cwd else None)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    return r.stdout.strip() or None
+
+
+def _main_worktree_of(worktree: Path) -> Path | None:
+    """First `git worktree list --porcelain` entry = the main checkout."""
+    out = _git_out(["-C", str(worktree), "worktree", "list", "--porcelain"])
+    if out:
+        for line in out.splitlines():
+            if line.startswith("worktree "):
+                return Path(line[len("worktree "):])
+    return None
+
+
+def _git_freshness(path: Path) -> dict:
+    """Where does `path`'s checkout stand vs its repo's main worktree?
+
+    Returns a value-free dict:
+      status: current | behind | dirty | no-git | missing
+      behind: int commits touching this file that main has and the checkout
+              lacks (0 = current), None when not computable
+      dirty:  working-tree file differs from its own HEAD blob
+      wt/main: checkout root and main-worktree root; blobs: short hashes
+    """
+    info: dict = {"status": "missing", "behind": None, "dirty": False,
+                  "wt": None, "main": None, "wt_blob": None, "main_blob": None, "last": None}
+    if not path.exists():
+        return info
+    wt_str = _git_out(["-C", str(path.parent), "rev-parse", "--show-toplevel"])
+    if not wt_str:
+        info["status"] = "no-git"
+        return info
+    wt = Path(wt_str)
+    rel = os.path.relpath(path.resolve(), wt.resolve())
+    main_wt = _main_worktree_of(wt) or wt
+    info.update(wt=wt, main=main_wt)
+    wt_blob = _git_out(["-C", str(wt), "rev-parse", f"HEAD:{rel}"])
+    main_blob = _git_out(["-C", str(main_wt), "rev-parse", f"HEAD:{rel}"])
+    file_blob = _git_out(["-C", str(wt), "hash-object", "--", str(path)])
+    info.update(wt_blob=(wt_blob or "")[:12], main_blob=(main_blob or "")[:12])
+    info["last"] = _git_out(["-C", str(wt), "log", "-1", "--format=%cs", "--", rel])
+    if wt_blob and file_blob and file_blob != wt_blob:
+        info["dirty"] = True
+    if wt_blob is None:
+        # Present on disk but absent from this checkout's HEAD (untracked).
+        info["status"] = "untracked"
+        return info
+    if main_blob is None:
+        # Main HEAD has no copy (e.g. vendor-stripped canonical checkout).
+        info["status"] = "current"
+        info["main_blob"] = "(absent in main HEAD)"
+        return info
+    if wt == main_wt or main_blob == wt_blob:
+        info["status"] = "current"
+        return info
+    info["status"] = "behind"
+    wt_head = _git_out(["-C", str(wt), "rev-parse", "HEAD"])
+    main_head = _git_out(["-C", str(main_wt), "rev-parse", "HEAD"])
+    if wt_head and main_head and wt_head != main_head:
+        n = _git_out(["-C", str(main_wt), "rev-list", "--count",
+                      f"{wt_head}..{main_head}", "--", rel])
+        if n and n.isdigit():
+            info["behind"] = int(n)
+    return info
+
+
+def _has_derivable_sot(secret: dict) -> bool:
+    """Mirror secret_rotator's derivation rules (spec §6 R1, D4 invariant):
+    a Location with host=mac + role=source_of_truth + format rbw|sops, or a
+    consumer that mechanically derives one: vw_entry→rbw, sops→sops."""
+    for l in secret.get("locations", []) or []:
+        if (l.get("host") == "mac" and l.get("role") == "source_of_truth"
+                and l.get("format") in {"rbw", "sops"}):
+            return True
+    for c in secret.get("consumers", []) or []:
+        kind = c.get("kind")
+        if kind == "vw_entry" and c.get("vw_item_name"):
+            return True
+        if kind == "sops" and c.get("sops_path") and c.get("sops_field"):
+            return True
+    return False
+
+
+def _toolchain_report(tools_hint: str | None) -> list[str]:
+    """Can the `secret-rotate` console script's entry module import, and where?
+
+    Prefers the rotator venv written by scripts/install-phonebook.sh; falls
+    back to the running interpreter with this checkout's tools/rotator on
+    PYTHONPATH. Reports ok/broken only — never a traceback, never a value."""
+    import subprocess
+    import sys
+    lines: list[str] = []
+    data_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    venv_py = Path(data_home) / "phonebook" / "venv" / "bin" / "python"
+    if venv_py.exists():
+        lines.append(f"rotator venv: found ({venv_py})")
+        py, env = str(venv_py), os.environ.copy()
+    else:
+        lines.append(f"rotator venv: not found ({venv_py})")
+        py, env = sys.executable, os.environ.copy()
+        tools_root = Path(tools_hint) if tools_hint else Path(__file__).resolve().parents[1]
+        rotator = tools_root / "rotator"
+        if rotator.is_dir():
+            prev = env.get("PYTHONPATH", "")
+            env["PYTHONPATH"] = os.pathsep.join([str(tools_root), str(rotator)] + ([prev] if prev else []))
+    try:
+        r = subprocess.run([py, "-c", "import secret_rotator.cli"], env=env,
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        lines.append(f"secret-rotate import: broken ({py}) — {type(exc).__name__}")
+        return lines
+    if r.returncode == 0:
+        lines.append(f"secret-rotate import: ok ({py})")
+    else:
+        reason = ""
+        for line in reversed((r.stderr or "").splitlines()):
+            line = line.strip()
+            if line:
+                reason = line[:160]
+                break
+        lines.append(f"secret-rotate import: broken ({py}) — {reason or f'exit {r.returncode}'}")
+    return lines
+
+
+def _resolution_report(manifest_path: Path, phonebook_path: Path) -> list[str]:
+    """Which resolver layer picked the paths this CLI is answering from?
+
+    The PAN-1090 F3 shim exports PHONEBOOK_RESOLVE_LAYER / _TOOLS_SOURCE /
+    _RESOLVED_TOOLS provenance (value-free). Direct invocations (venv console
+    script, python -m) report layer=unknown and env-override status instead."""
+    layer = os.environ.get("PHONEBOOK_RESOLVE_LAYER")
+    tools_src = os.environ.get("PHONEBOOK_RESOLVE_TOOLS_SOURCE")
+    tools = os.environ.get("PHONEBOOK_TOOLS") or os.environ.get("PHONEBOOK_RESOLVED_TOOLS")
+    lines = ["resolution:"]
+    if layer:
+        lines.append(f"  layer: {layer} (shim provenance)")
+    else:
+        lines.append("  layer: unknown (direct invocation — run via the phonebook shim for layer provenance)")
+    if tools:
+        cli_found = (Path(tools).expanduser() / "phonebook" / "cli.py").is_file()
+        src = tools_src or ("env override" if os.environ.get("PHONEBOOK_TOOLS") else "unknown")
+        lines.append(f"  tools: {tools}  [cli.py found: {'yes' if cli_found else 'NO'}; source: {src}]")
+    else:
+        lines.append("  tools: not reported (no PHONEBOOK_TOOLS / shim provenance)")
+    for label, path, env_name in (("manifest", manifest_path, "PHONEBOOK_MANIFEST"),
+                                  ("doc", phonebook_path, "PHONEBOOK_DOC")):
+        exists = Path(path).expanduser().exists()
+        override = "yes" if os.environ.get(env_name) else "no"
+        lines.append(f"  {label}: {path}  [exists: {'yes' if exists else 'NO'}; env override: {override}]")
+    return lines
+
+
+def cmd_doctor(manifest_path: Path, phonebook_path: Path) -> int:
+    """Value-free health report. Reads metadata + git object IDs only; never
+    touches a secret value, never runs a secret reader, never prints one."""
+    from phonebook.cli import EXIT_OK
+    print("phonebook doctor (value-free — metadata and git object IDs only)")
+
+    for line in _resolution_report(manifest_path, phonebook_path):
+        print(line)
+
+    print("freshness (resolved checkout vs its repo's main worktree):")
+    any_behind = False
+    for label, path in (("secrets-manifest.yaml", manifest_path),
+                        ("docs/security/PHONEBOOK.md", phonebook_path)):
+        f = _git_freshness(Path(path).expanduser())
+        bits = [f"  {label} -> "]
+        if f["status"] == "missing":
+            bits.append("MISSING (file absent)")
+        elif f["status"] == "no-git":
+            bits.append("no git history (outside a work tree)")
+        elif f["status"] == "untracked":
+            bits.append(f"not in HEAD of work tree {f['wt']}")
+        elif f["status"] == "current":
+            bits.append(f"current (0 behind; blob {f['wt_blob'] or 'n/a'} = main {f['main_blob'] or 'n/a'})")
+        elif f["status"] == "behind":
+            any_behind = True
+            n = f["behind"]
+            count = f"{n} commit(s)" if n is not None else "unavailable count"
+            last = f"; last sync {f['last']}" if f["last"] else ""
+            bits.append(f"BEHIND main by {count} touching this file{last} "
+                        f"(worktree {f['wt_blob']} vs main {f['main_blob']})")
+        bits.append(f"; dirty: {'YES (differs from its own HEAD)' if f['dirty'] else 'no'}")
+        print("".join(bits))
+    if any_behind:
+        main = _git_freshness(Path(manifest_path).expanduser()).get("main")
+        if main:
+            print(f"  hint: set PHONEBOOK_MANIFEST={main / 'secrets-manifest.yaml'} "
+                  f"(and PHONEBOOK_DOC={main / 'docs' / 'security' / 'PHONEBOOK.md'}) to pin canonical")
+
+    print("manifest source_of_truth gaps (derivation rules: vw_entry→rbw, sops→sops):")
+    try:
+        secrets = _load_secrets(Path(manifest_path).expanduser())
+    except OSError as exc:
+        print(f"  manifest unreadable: {type(exc).__name__}")
+        secrets = []
+    gaps = [str(s.get("name", "?")) for s in secrets if not _has_derivable_sot(s)]
+    print(f"  entries: {len(secrets)}  derivable SoT: {len(secrets) - len(gaps)}  GAP: {len(gaps)}")
+    for name in gaps:
+        print(f"  gap: {name}")
+
+    tools_hint = os.environ.get("PHONEBOOK_TOOLS") or os.environ.get("PHONEBOOK_RESOLVED_TOOLS")
+    print("toolchain:")
+    for line in _toolchain_report(tools_hint):
+        print(line)
+    return EXIT_OK
