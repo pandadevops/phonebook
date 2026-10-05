@@ -52,6 +52,8 @@ ConsumerKind = Literal[
     "vault_kv",          # PUT/PATCH a field in a HashiCorp Vault KV-v2 secret via HTTP API (PAN-1106).
     "ssh_json_field",    # set one top-level key in a remote JSON cache file over SSH+stdin (PAN-1113). Original use case (artemis tg-skill-router HTTP-receiver secrets.json) decommissioned 2026-06-25; consumer kept generic.
     "ssh_docker_login",  # atomically replace remote Docker registry auth over SSH+stdin, then verify with a pull.
+    "docker_mailserver_account", # update existing DMS mailbox password over SSH+stdin
+    "docker_mailserver_relay", # update DMS Postfix SASL relay mapping over SSH+stdin
 ]
 
 ProviderKind = Literal[
@@ -254,6 +256,14 @@ class Consumer(BaseModel):
     vault_token_ref: Optional[str] = None      # env://VAR | vw://item | bare rbw vault item name
     vault_mount: Optional[str] = None          # KV-v2 mount name (default: "secret")
     vault_tls_verify: Optional[bool] = None    # default True; False for self-signed homelab CAs
+    # docker_mailserver_account + docker_mailserver_relay
+    # (docker_container is declared above in the sqlite_field block and shared)
+    dms_sudo: bool = True                    # prefix remote `docker exec` with `sudo -n`
+    mailbox: Optional[str] = None                # existing mailbox to update
+    relay_path: Optional[str] = None             # remote path to postfix-sasl-password.cf
+    relay_domain: Optional[str] = None           # relay auth domain / endpoint host
+    relay_username: Optional[str] = None         # optional explicit SMTP AUTH username
+    relay_vw_item_name: Optional[str] = None     # read username metadata from this rbw item
     # post-update
     restart: list[str] = Field(default_factory=list)
     verify: Optional[Verify] = None
@@ -374,7 +384,8 @@ class Location(BaseModel):
 
     model_config = {"extra": "forbid"}
 
-    host: Literal["mac", "pi5", "pi4", "atlas", "artemis", "dreamfyre", "mediaserver", "oci-vm1", "oci-vm2", "oci-vm3", "cloudflare"]
+    # "awayserver01" = Docker Mailserver host (OCI x86, 141.148.91.102).
+    host: Literal["mac", "pi5", "pi4", "atlas", "artemis", "dreamfyre", "mediaserver", "oci-vm1", "oci-vm2", "oci-vm3", "awayserver01", "cloudflare"]
     format: Literal["rbw", "sops", "env_var", "n8n_credential", "ssh_key", "flat_file", "json_field", "cf_worker_secret"]
     role: Literal["source_of_truth", "consumer", "cache"]
     vault_item: Optional[str] = None
