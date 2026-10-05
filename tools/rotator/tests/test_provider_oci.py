@@ -124,7 +124,9 @@ def test_ocir_validation_keeps_token_out_of_argv_and_env(config):
             (docker_config / "config.json").write_text("{}")
         return _completed({})
 
-    with patch("secret_rotator.providers.oci._run", side_effect=fake_run):
+    with patch("secret_rotator.providers.oci._run", side_effect=fake_run), \
+            patch("secret_rotator.providers.oci.shutil.which",
+                  return_value="/usr/local/bin/crane"):
         provider._validate_ocir(config, "stdin-only-value")
 
     assert len(calls) == 2
