@@ -48,6 +48,9 @@ bash /path/to/checkout/scripts/install-phonebook.sh
 
 The installed environment currently installs from the local source directory; it is not yet a published package index release. Re-run the installer after switching to a different checkout if the installed command should use that checkout's code.
 
+See [phonebook capability map and delivery gaps](docs/architecture/phonebook-capabilities.md)
+for the rotator, leakguard, vault/injection, and SOC 2 evidence roadmap.
+
 ## Configuration paths
 
 Pass explicit paths when running a repo-local manifest:
