@@ -14,11 +14,12 @@ phonebook-linux:
     # Order is dependency order: phonebook declares a hard dep on leakguard,
     # which is not on PyPI. Reversing these two lines fails the install.
     - /tmp/phonebook-venv/bin/python -m pip install -e "tools/leakguard[dev]"
-    - /tmp/phonebook-venv/bin/python -m pip install -e "tools/phonebook[dev]"
+    - /tmp/phonebook-venv/bin/python -m pip install -e "tools/phonebook[dev,mcp]"
     - /tmp/phonebook-venv/bin/pytest tools/leakguard/tests tools/phonebook/tests tools/phonebook/test_baseline_parse.py -q
     - mkdir -p /tmp/phonebook-config/phonebook
     - "printf 'schema_version: 1\\nsecrets: []\\n' > /tmp/phonebook-config/phonebook/secrets-manifest.yaml"
     - XDG_CONFIG_HOME=/tmp/phonebook-config /tmp/phonebook-venv/bin/phonebook list
+    - XDG_CONFIG_HOME=/tmp/phonebook-config /tmp/phonebook-venv/bin/phonebook-mcp --help >/dev/null
     - bash -n scripts/install-phonebook.sh
 
 rotator-linux:
@@ -49,7 +50,7 @@ rotator-linux:
     # Order is dependency order. leakguard and phonebook are siblings in this
     # repo, not on PyPI, so installing rotator first fails to resolve them.
     - /tmp/rotator-venv/bin/python -m pip install -e "tools/leakguard[dev]"
-    - /tmp/rotator-venv/bin/python -m pip install -e "tools/phonebook[dev]"
+    - /tmp/rotator-venv/bin/python -m pip install -e "tools/phonebook[dev,mcp]"
     - /tmp/rotator-venv/bin/python -m pip install -e "tools/rotator[dev]"
     - /tmp/rotator-venv/bin/pytest tools/rotator/tests -q
     # The rotator's redactor must resolve as an installed package, not via the

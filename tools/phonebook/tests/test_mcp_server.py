@@ -18,6 +18,7 @@ TOOLS_DIR = Path(__file__).resolve().parent.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+mcp = pytest.importorskip("mcp", reason="mcp extra not installed (pip install -e 'tools/phonebook[mcp]')")
 import mcp_server  # noqa: E402
 from phonebook import resolve  # noqa: E402
 import phonebook.cli as pb_cli  # noqa: E402
