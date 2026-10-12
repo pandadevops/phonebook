@@ -168,16 +168,25 @@ fi
 
 # Pin to a python that supports PEP 604 + datetime.UTC + f-string backslash
 # (Apple /usr/bin/python3 = 3.9, which is missing all three).
-# Resolution: first py3.11+ with pyyaml on this list wins.
+# Resolution: first py3.11+ with pyyaml on this list wins. The venv python is
+# probed FIRST (full install puts pyyaml + leakguard + phonebook there); distro
+# paths cover bare container installs (e.g. /usr/local/bin on python docker images).
 PY=""
-for cand in /Library/Frameworks/Python.framework/Versions/3.14/bin/python3 \
+VENV_PY="$VENV/bin/python"
+for cand in "$VENV_PY" \
+            /Library/Frameworks/Python.framework/Versions/3.14/bin/python3 \
             /Library/Frameworks/Python.framework/Versions/3.13/bin/python3 \
             /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 \
             /Library/Frameworks/Python.framework/Versions/3.11/bin/python3 \
             /opt/homebrew/bin/python3.14 \
             /opt/homebrew/bin/python3.13 \
             /opt/homebrew/bin/python3.12 \
-            /opt/homebrew/bin/python3.11; do
+            /opt/homebrew/bin/python3.11 \
+            /usr/local/bin/python3.14 \
+            /usr/local/bin/python3.13 \
+            /usr/local/bin/python3.12 \
+            /usr/local/bin/python3.11 \
+            /usr/local/bin/python3; do
   if [ -x "$cand" ] && "$cand" -c 'import sys,yaml; sys.exit(0 if sys.version_info>=(3,11) else 1)' 2>/dev/null; then
     PY="$cand"; break
   fi
