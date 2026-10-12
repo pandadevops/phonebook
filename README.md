@@ -2,6 +2,34 @@
 
 Value-free credential index and helper CLI. The CLI supports explicit manifest and phonebook-document paths, and can be installed from a source checkout on macOS or Linux with Python 3.11+.
 
+## MCP server (agent integration)
+
+`tools/phonebook/mcp_server.py` exposes the CLI verbs as MCP tools so agents
+stop re-reading rules/docs each session. Install with the regular installer
+(the `mcp` extra is pulled automatically) or with `pip install -e 'tools/phonebook[mcp]'`.
+
+Tools: `phonebook_find`, `phonebook_where`, `phonebook_list`,
+`phonebook_coverage`, `phonebook_doctor`, `phonebook_use`. There is
+intentionally **no tool that returns a secret value** — `use` returns only the
+post-run breadcrumb (program name + exit code), every payload is redacted
+through `leakguard` value-shapes, and manifest loading drops value-bearing
+fields. The CLI remains the source of truth; the server is a thin adapter.
+
+Register with an MCP client (stdio):
+
+```json
+{
+  "phonebook": {
+    "type": "local",
+    "command": ["phonebook-mcp"]
+  }
+}
+```
+
+Pin paths per deployment with `--manifest/--doc` or the usual
+`PHONEBOOK_MANIFEST`/`PHONEBOOK_DOC` env overrides; resolution matches the CLI
+(env override > legacy repo-relative > XDG config).
+
 ## Install from a checkout
 
 ```bash
