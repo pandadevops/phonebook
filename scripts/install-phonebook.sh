@@ -168,16 +168,25 @@ fi
 
 # Pin to a python that supports PEP 604 + datetime.UTC + f-string backslash
 # (Apple /usr/bin/python3 = 3.9, which is missing all three).
-# Resolution: first py3.11+ with pyyaml on this list wins.
+# Resolution: first py3.11+ with pyyaml on this list wins. The venv python is
+# probed FIRST (full install puts pyyaml + leakguard + phonebook there); distro
+# paths cover bare container installs (e.g. /usr/local/bin on python docker images).
 PY=""
-for cand in /Library/Frameworks/Python.framework/Versions/3.14/bin/python3 \
+VENV_PY="$VENV/bin/python"
+for cand in "$VENV_PY" \
+            /Library/Frameworks/Python.framework/Versions/3.14/bin/python3 \
             /Library/Frameworks/Python.framework/Versions/3.13/bin/python3 \
             /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 \
             /Library/Frameworks/Python.framework/Versions/3.11/bin/python3 \
             /opt/homebrew/bin/python3.14 \
             /opt/homebrew/bin/python3.13 \
             /opt/homebrew/bin/python3.12 \
-            /opt/homebrew/bin/python3.11; do
+            /opt/homebrew/bin/python3.11 \
+            /usr/local/bin/python3.14 \
+            /usr/local/bin/python3.13 \
+            /usr/local/bin/python3.12 \
+            /usr/local/bin/python3.11 \
+            /usr/local/bin/python3; do
   if [ -x "$cand" ] && "$cand" -c 'import sys,yaml; sys.exit(0 if sys.version_info>=(3,11) else 1)' 2>/dev/null; then
     PY="$cand"; break
   fi
@@ -253,6 +262,10 @@ mkdir -p "$(dirname -- "$VENV")" "$BIN_DIR"
 for module in "${MODULES[@]}"; do
   "$VENV/bin/python" -m pip install --upgrade "$INSTALL_DIR/tools/$module"
 done
+# MCP server extra (value-free tools over the CLI verbs). Best-effort: the
+# phonebook CLI works without it; a failed mcp extra install is a warning.
+"$VENV/bin/python" -m pip install --upgrade "mcp>=1.8,<2" \
+  || echo "WARN: mcp extra install failed — phonebook-mcp unavailable (CLI unaffected)" >&2
 
 # phonebook's bin entry: the resolver shim when installed (it needs the
 # call-time path resolution the console script cannot do); otherwise the venv
@@ -260,7 +273,7 @@ done
 if ! want_shim; then
   ln -sfn "$VENV/bin/phonebook" "$BIN_DIR/phonebook"
 fi
-for script in secret-rotate; do
+for script in secret-rotate phonebook-mcp; do
   if [[ -e "$BIN_DIR/$script" && ! -L "$BIN_DIR/$script" ]]; then
     echo "ERROR: refusing to replace non-symlink $BIN_DIR/$script" >&2
     exit 1
@@ -271,6 +284,9 @@ done
 "$BIN_DIR/phonebook" --help >/dev/null
 "$BIN_DIR/phonebook" doctor >/dev/null
 "$BIN_DIR/secret-rotate" --help >/dev/null
+if [[ -x "$VENV/bin/phonebook-mcp" ]]; then
+  "$VENV/bin/phonebook-mcp" --help >/dev/null
+fi
 
 echo "installed with $PYTHON from $INSTALL_DIR: ${MODULES[*]}"
 echo "Ensure $BIN_DIR is on PATH."

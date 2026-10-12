@@ -2,6 +2,30 @@
 
 Value-free credential index and helper CLI. The CLI supports explicit manifest and phonebook-document paths, and can be installed from a source checkout on macOS or Linux with Python 3.11+.
 
+## MCP server (`phonebook-mcp`)
+
+`mcp_server.py` is a thin, value-free MCP adapter over these CLI verbs:
+
+| MCP tool | CLI verb | Notes |
+|---|---|---|
+| `phonebook_find` | `find` | mental name → canonical key(s); synonyms + semantic fallback |
+| `phonebook_where` | `where` | locations; `host=` emits consume-in-place recipe |
+| `phonebook_list` | `list` | key names, optional `--host` filter |
+| `phonebook_coverage` | `coverage` | env-var-vs-manifest scan |
+| `phonebook_doctor` | `doctor` | resolution/freshness/SoT-gap health report |
+| `phonebook_use` | `use` | runs argv vector with secret on stdin; returns breadcrumb only |
+
+Security invariants (tested in `tests/test_mcp_server.py`):
+
+- no tool returns a secret value; `use` returns `{ok, injected, program, exit}` only;
+- all payloads pass `leakguard.redact()` (D5-superset value shapes) and are size-clamped;
+- manifest loads drop value-bearing fields (`<VALUE-BEARING-FIELD-DROPPED>`);
+- fail-closed: unknown key never dispatches a subprocess; xtrace env refuses;
+- argv-array execution only — no shell interpolation.
+
+Run: `phonebook-mcp` (stdio; `--http` for streamable-http on 127.0.0.1:8765).
+The installer installs the `mcp` extra and symlinks `~/.local/bin/phonebook-mcp`.
+
 ## Install from a checkout
 
 ```bash
