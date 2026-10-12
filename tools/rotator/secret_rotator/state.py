@@ -15,9 +15,9 @@ import json
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator, Literal, Optional
+from typing import Any, Iterable, Iterator, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 Step = Literal[
     "pending",
@@ -59,6 +59,12 @@ class State(BaseModel):
     verify_results: list[VerifyResult] = Field(default_factory=list)
     error: Optional[str] = None
 
+    # Memory-only: never part of model_dump() or the resumable state schema.
+    _redaction_values: set[str] = PrivateAttr(default_factory=set)
+
+    def protect_values(self, values: Iterable[str]) -> None:
+        self._redaction_values.update(value for value in values if value)
+
     def touch(self, step: Optional[Step] = None) -> None:
         now = datetime.now(timezone.utc).isoformat()
         if not self.started_at:
@@ -87,12 +93,78 @@ def load_state(state_dir: Path, name: str) -> Optional[State]:
     return State.model_validate(json.loads(p.read_text()))
 
 
+def _safe_evidence(state: State) -> State:
+    """Scrub plugin-controlled evidence before *any* persistence, including tmp.
+
+    Exact values cover arbitrary passwords; leakguard covers value shapes from
+    provider errors (including failures before a new value was returned). IDs and
+    step markers are deliberately preserved for resume/revoke semantics.
+    """
+    try:
+        from leakguard.redact import redact
+
+        def scrub(text: Optional[str]) -> Optional[str]:
+            if text is None:
+                return None
+            for value in sorted(state._redaction_values, key=len, reverse=True):
+                text = text.replace(value, "<REDACTED:ROTATION_VALUE>")
+            result = redact(text)
+            if not isinstance(result, str):
+                raise TypeError("invalid redaction result")
+            return result
+
+        safe = state.model_copy(deep=True)
+        safe.error = scrub(state.error)
+        for result in safe.consumer_results:
+            result.error = scrub(result.error)
+            # Keep "no target" distinct from "target withheld by redaction":
+            # only replace when scrubbing actually returned text; a None target
+            # still normalizes to "" to respect the declared schema type.
+            scrubbed_target = scrub(result.target)
+            if scrubbed_target:
+                result.target = scrubbed_target
+            elif result.target is None:
+                result.target = ""
+        for result in safe.verify_results:
+            result.error = scrub(result.error)
+        return safe
+    except Exception:
+        # Never include the import/redactor exception: it may contain evidence.
+        raise RuntimeError("state persistence refused: redaction unavailable") from None
+
+
+def scrub_text(text: str, values: Optional[Iterable[str]] = None) -> str:
+    """Redact credential evidence for console/log/JSON surfaces outside save_state().
+
+    Fail-closed by design: when leakguard is unavailable the caller receives only
+    the exception class name — the raw message never reaches a durability
+    boundary (launchd/cron logs, rotation log, chat transcripts).
+    """
+    if values:
+        for value in sorted((v for v in values if v), key=len, reverse=True):
+            text = text.replace(value, "<REDACTED:ROTATION_VALUE>")
+    try:
+        from leakguard.redact import redact
+
+        result = redact(text)
+        if not isinstance(result, str):
+            raise TypeError("invalid redaction result")
+        return result
+    except Exception:
+        return "<redacted: error>"
+
+
 def save_state(state_dir: Path, state: State) -> None:
+    # Persist the scrubbed copy only. The live State keeps its original
+    # diagnostics so callers still holding references (e.g. distribute-step
+    # result lists) don't silently diverge mid-step. touch() runs first so the
+    # persisted copy carries the same timestamps as the live object.
+    state.touch()
+    safe = _safe_evidence(state)
     state_dir.mkdir(parents=True, exist_ok=True)
     p = state_path(state_dir, state.secret_name)
-    state.touch()
     tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(state.model_dump(), indent=2, sort_keys=True))
+    tmp.write_text(json.dumps(safe.model_dump(), indent=2, sort_keys=True))
     tmp.replace(p)
 
 

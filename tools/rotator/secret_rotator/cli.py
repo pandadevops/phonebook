@@ -274,6 +274,8 @@ def cmd_audit_stuck(
     import json
     from datetime import datetime, timedelta, timezone
 
+    from secret_rotator.state import scrub_text
+
     cutoff = datetime.now(timezone.utc) - timedelta(days=7)
     stuck = []
     for f in state_dir.glob("*.json"):
@@ -284,7 +286,7 @@ def cmd_audit_stuck(
             if step not in ("done", "aborted") and updated < cutoff:
                 stuck.append((f.stem, step, updated.isoformat()))
         except Exception as e:
-            console.print(f"[red]Error parsing {f}: {e}[/red]")
+            console.print(f"[red]Error parsing {f}: {scrub_text(str(e))}[/red]")
 
     if not stuck:
         console.print("[green]No stuck rotations.[/green]")
@@ -865,16 +867,18 @@ def cmd_schema_version(
     now reads the manifest, prints what is actually declared, and fails when the
     manifest is newer than this rotator understands.
     """
+    from secret_rotator.state import scrub_text
+
     path = manifest or find_manifest_path()
     try:
         declared = load_manifest(path).schema_version
     except FileNotFoundError:
         console.print(f"[red]Manifest not found:[/red] {path}")
         raise typer.Exit(2)
-    except Exception as e:  # noqa: BLE001 — surface pydantic/yaml failures verbatim
+    except Exception as e:  # noqa: BLE001 — surface pydantic/yaml failures, scrubbed
         # Includes the v>=2 source-of-truth invariant failing, which means the
         # manifest IS too new-shaped (or genuinely invalid) for this rotator.
-        console.print(f"[red]Manifest failed validation:[/red] {e}")
+        console.print(f"[red]Manifest failed validation:[/red] {scrub_text(str(e))}")
         raise typer.Exit(2)
 
     sot = "active (hard error on non-canary entries without a Mac SoT)" if declared >= 2 else \
@@ -909,7 +913,7 @@ def cmd_rotate(
     import logging
 
     from secret_rotator.engine import EngineError, RotationEngine
-    from secret_rotator.state import LockAcquireError, secret_lock
+    from secret_rotator.state import LockAcquireError, scrub_text, secret_lock
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
@@ -955,7 +959,7 @@ def cmd_rotate(
         console.print(f"[yellow]{e}[/yellow]")
         raise typer.Exit(3)
     except EngineError as e:
-        console.print(f"[red]Rotation failed: {e}[/red]")
+        console.print(f"[red]Rotation failed: {scrub_text(str(e))}[/red]")
         raise typer.Exit(4)
 
     final = "[green]done[/green]" if state.step == "done" else f"[yellow]{state.step}[/yellow]"
@@ -988,7 +992,7 @@ def cmd_mint(
 
     from secret_rotator.engine import EngineError, RotationEngine
     from secret_rotator.providers.generate import vault_item_state
-    from secret_rotator.state import LockAcquireError, secret_lock
+    from secret_rotator.state import LockAcquireError, scrub_text, secret_lock
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
@@ -1049,7 +1053,7 @@ def cmd_mint(
         console.print(f"[yellow]{e}[/yellow]")
         raise typer.Exit(3)
     except EngineError as e:
-        console.print(f"[red]Mint failed: {e}[/red]")
+        console.print(f"[red]Mint failed: {scrub_text(str(e))}[/red]")
         raise typer.Exit(4)
 
     final = "[green]minted[/green]" if state.step == "done" else f"[yellow]{state.step}[/yellow]"
@@ -1106,7 +1110,7 @@ def cmd_rotate_due(
 
     from secret_rotator.engine import EngineError, RotationEngine
     from secret_rotator.providers import MANUAL_PROVIDER_KINDS
-    from secret_rotator.state import LockAcquireError, load_state, secret_lock
+    from secret_rotator.state import LockAcquireError, load_state, scrub_text, secret_lock
 
     AUTO_CAPABLE = {
         "local",
@@ -1229,16 +1233,16 @@ def cmd_rotate_due(
             console.print(f"  [green]✓[/green] {s.name} → {state.step}")
         except LockAcquireError as e:
             skipped += 1
-            results.append({"name": s.name, "kind": s.provider.kind, "outcome": "skipped:locked", "error": str(e)})
+            results.append({"name": s.name, "kind": s.provider.kind, "outcome": "skipped:locked", "error": scrub_text(str(e))})
             console.print(f"  [yellow]⊘[/yellow] {s.name} → locked")
         except EngineError as e:
             failed += 1
-            results.append({"name": s.name, "kind": s.provider.kind, "outcome": "failed", "error": str(e)})
-            console.print(f"  [red]✗[/red] {s.name} → {e}")
+            results.append({"name": s.name, "kind": s.provider.kind, "outcome": "failed", "error": scrub_text(str(e))})
+            console.print(f"  [red]✗[/red] {s.name} → {scrub_text(str(e))}")
         except Exception as e:  # noqa: BLE001 — keep batch alive
             failed += 1
-            results.append({"name": s.name, "kind": s.provider.kind, "outcome": "error", "error": repr(e)})
-            console.print(f"  [red]✗[/red] {s.name} → {e!r}")
+            results.append({"name": s.name, "kind": s.provider.kind, "outcome": "error", "error": scrub_text(repr(e))})
+            console.print(f"  [red]✗[/red] {s.name} → {scrub_text(repr(e))}")
 
     summary = {
         "event": "rotate_due_summary",

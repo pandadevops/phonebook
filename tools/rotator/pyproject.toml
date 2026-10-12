@@ -20,6 +20,12 @@ dependencies = [
     "phonebook",
 ]
 
+# Resolve repository siblings locally when using uv; matching PyPI names are
+# unrelated projects. pip users must still install siblings together/in order.
+[tool.uv.sources]
+leakguard = { path = "../leakguard", editable = true }
+phonebook = { path = "../phonebook", editable = true }
+
 [project.scripts]
 secret-rotate = "secret_rotator.cli:app"
 
