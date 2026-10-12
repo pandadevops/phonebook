@@ -14,8 +14,8 @@ last committed step.
 Secret-handling invariants:
 - new_value is held in memory only, never written to disk except via consumer
 - state file records key_id + status, NEVER the value
-- Errors are logged with context, but exception messages are scrubbed of
-  the value via str(value) ∉ msg check at the boundary
+- Persisted errors/targets are scrubbed centrally by save_state(), using
+  leakguard plus exact in-memory values; unavailable redaction refuses writes
 """
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ from secret_rotator.state import (
     VerifyResult,
     load_state,
     save_state,
+    scrub_text,
     utc_now_iso,
 )
 from secret_rotator.verifiers import get_verifier
@@ -168,6 +169,7 @@ class RotationEngine:
         )
         if durable_success:
             value = provider.recover_new_value(secret.provider, state.new_key_id)
+            state.protect_values([value])
             state.touch("created")
             state.error = None
             save_state(self.state_dir, state)
@@ -227,12 +229,20 @@ class RotationEngine:
         try:
             _regen_phonebook_safe(self.manifest_path, self.repo_root)
         except Exception as e:  # noqa: BLE001
-            log.error("regen_failed: %s — rotation stays done, helper startup guard will surface stale PHONEBOOK.md", e)
+            # The helper reads manifests/docs, so its exception text is unlikely
+            # to carry credential material — but it is unreviewed output heading
+            # for a persisted audit log, so it gets the same fail-closed
+            # redaction gate as state evidence (B1).
+            safe_detail = scrub_text(str(e))
+            log.error(
+                "regen_failed: %s — rotation stays done, helper startup guard will surface stale PHONEBOOK.md",
+                f"{e.__class__.__name__}: {safe_detail}".rstrip(": "),
+            )
             for c in secret.consumers:
                 if c.kind == "rotation_log" and c.log_file:
                     try:
                         with Path(c.log_file).open("a") as f:
-                            f.write(f"- regen_failed: {secret.name}: {e.__class__.__name__}: {e}\n")
+                            f.write(f"- regen_failed: {secret.name}: {e.__class__.__name__}: {safe_detail}\n")
                     except Exception:
                         pass
         self._commit_credential_docs(secret)
@@ -295,6 +305,7 @@ class RotationEngine:
                 current = consumer.read_current(c)
                 if not current:
                     continue
+                state.protect_values([current])
                 old = provider.identity_probe(secret.provider, current)
                 if old:
                     state.old_key_id = old
@@ -302,13 +313,21 @@ class RotationEngine:
                     save_state(self.state_dir, state)
                     break
         # Providers that need filesystem context (e.g. cloudflare → policy
-        # template path) accept repo_root; pass when supported.
+        # template path) accept repo_root; pass when supported. A mint failure
+        # may embed the minted value before protect_values() ran, so the
+        # re-raised EngineError carries scrubbed evidence only (B4 hardening).
         try:
             new_value, new_key_id = provider.create_new_value(
                 secret.provider, repo_root=self.repo_root
             )
         except TypeError:
             new_value, new_key_id = provider.create_new_value(secret.provider)
+        except Exception as e:
+            # A mint failure can occur before protect_values() and may embed an
+            # arbitrary (un-shaped) secret in its message, which shape redaction
+            # cannot catch. Fail closed: surface the exception class only.
+            raise EngineError(f"provider mint failed: {e.__class__.__name__}") from None
+        state.protect_values([new_value])
         state.new_key_id = new_key_id
         state.touch("created")
         save_state(self.state_dir, state)
