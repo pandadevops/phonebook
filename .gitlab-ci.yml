@@ -8,7 +8,7 @@ phonebook-linux:
   stage: test
   image: python:3.12-alpine
   before_script:
-    - apk add --no-cache bash
+    - apk add --no-cache bash git
   script:
     - python -m venv /tmp/phonebook-venv
     # Order is dependency order: phonebook declares a hard dep on leakguard,
