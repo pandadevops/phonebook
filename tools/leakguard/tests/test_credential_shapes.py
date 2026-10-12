@@ -10,6 +10,7 @@ These tests pin that rule so the same class of change cannot land silently.
 from leakguard.credential_shapes import (
     CREDENTIAL_SHAPES,
     CREDENTIAL_SHAPES_BY_LINE,
+    detect_credential_shape_hits,
     find_credential_shapes,
 )
 
@@ -83,3 +84,34 @@ class TestContract:
     def test_every_shape_compiles(self):
         for label, pattern in CREDENTIAL_SHAPES:
             assert hasattr(pattern, "search"), f"{label} is not a compiled pattern"
+
+    def test_value_free_hits_have_exact_finder_parity_without_values(self):
+        sentinel = "glpat-" + "ABCDEFGHIJKLMNOPQRSTUV"
+        text = f"prefix {sentinel} suffix {sentinel}"
+        raw = find_credential_shapes(text)
+        safe = detect_credential_shape_hits(text)
+        assert [(label, len(value)) for label, value in raw] == [
+            (label, length) for label, _offset, length in safe
+        ]
+        assert [text[offset:offset + length] for _, offset, length in safe] == [
+            value for _, value in raw
+        ]
+        assert sentinel not in repr(safe)
+
+    def test_value_free_hits_keep_placeholder_exclusion(self):
+        assert detect_credential_shape_hits("postgresql://user:{value}@host/db") == []
+        assert detect_credential_shape_hits("Bearer {{ secret_value }}") == []
+
+    def test_value_free_offsets_are_python_character_indices(self):
+        token = "glpat-" + "ABCDEFGHIJKLMNOPQRSTUV"
+        text = "🔐 " + token
+        hits = detect_credential_shape_hits(text)
+        assert hits == [("gitlab-pat", 2, len(token))]
+
+    def test_value_free_api_preserves_overlapping_shape_matches(self):
+        token = "sk-ant-" + "A" * 32
+        labels = {label for label, _, _ in detect_credential_shape_hits(token)}
+        assert {"openai-key", "anthropic-key"} <= labels
+
+    def test_value_free_api_empty_input(self):
+        assert detect_credential_shape_hits("") == []

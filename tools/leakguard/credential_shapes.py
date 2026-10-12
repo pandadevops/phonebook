@@ -80,3 +80,18 @@ def find_credential_shapes(text: str) -> list[tuple[str, str]]:
         for match in pattern.finditer(text):
             hits.append((label, match.group(0)))
     return hits
+
+
+def detect_credential_shape_hits(text: str) -> list[tuple[str, int, int]]:
+    """Return value-free ``(label, offset, length)`` hits from the same registry.
+
+    Unlike :func:`find_credential_shapes`, this API never returns matched text.
+    Offsets are Python string indices (not UTF-8 byte offsets). Keep this loop
+    in lockstep with the raw finder so callers can safely report metadata without
+    changing detection semantics or matching a second, broader registry.
+    """
+    hits: list[tuple[str, int, int]] = []
+    for label, pattern in CREDENTIAL_SHAPES:
+        for match in pattern.finditer(text):
+            hits.append((label, match.start(), match.end() - match.start()))
+    return hits
