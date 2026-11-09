@@ -539,8 +539,16 @@ class Manifest(BaseModel):
                         f"vault write strands the credential (lockout). Reorder consumers[]."
                     )
         # SoT invariant: warn at v=1, hard-error at v>=2; canary entries exempt.
+        # manual-provider secrets are operator-held by design (value pasted into
+        # a UI the rotator cannot reach — e.g. Synology notification settings;
+        # rotation = operator paste + revoke, tracked via rotation_log). No vault
+        # SoT can exist, so the invariant cannot apply. Seen 2026-11-09: the
+        # syno-services-resend-key manual entry hard-broke EVERY rotator command
+        # (manifest parse failure) under schema v2.
         for s in self.secrets:
             if s.canary:
+                continue
+            if getattr(s.provider, "kind", None) == "manual":
                 continue
             if not _has_mac_sot(s):
                 if self.schema_version >= 2:
