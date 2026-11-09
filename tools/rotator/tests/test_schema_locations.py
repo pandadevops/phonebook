@@ -160,6 +160,11 @@ def _minimal_provider():
     return Provider(kind="manual")
 
 
+def _generate_provider():
+    # non-manual provider: the mac-SoT invariant applies to these
+    return Provider(kind="generate")
+
+
 def _minimal_consumer():
     return Consumer(kind="rotation_log", log_file="docs/security/rotation-events.md")
 
@@ -219,7 +224,7 @@ def _mac_rbw_sot_loc(name="x-item"):
 def test_manifest_v1_warns_on_missing_sot():
     s = Secret(
         name="no-sot",
-        provider=_minimal_provider(),
+        provider=_generate_provider(),
         consumers=[_minimal_consumer()],
         locations=[],
     )
@@ -232,12 +237,25 @@ def test_manifest_v1_warns_on_missing_sot():
 def test_manifest_v2_raises_on_missing_sot():
     s = Secret(
         name="no-sot",
-        provider=_minimal_provider(),
+        provider=_generate_provider(),
         consumers=[_minimal_consumer()],
         locations=[],
     )
     with pytest.raises(ValidationError, match="source_of_truth"):
         Manifest(schema_version=2, secrets=[s])
+
+
+def test_manifest_v2_manual_provider_exempt_from_sot():
+    # operator-held manual secrets (value pasted into a UI the rotator cannot
+    # reach) have no vault SoT by design — see syno-services-resend-key;
+    # the invariant must not fire for them (PAN-354 schema v2).
+    s = Secret(
+        name="operator-held",
+        provider=_minimal_provider(),
+        consumers=[_minimal_consumer()],
+        locations=[],
+    )
+    Manifest(schema_version=2, secrets=[s])  # should not raise
 
 
 def test_manifest_v2_canary_exempt():
