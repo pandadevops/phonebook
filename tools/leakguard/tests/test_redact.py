@@ -255,3 +255,15 @@ def test_sentinel_survives_redact():
         f"redact scrubbed SENTINEL — choose a different sentinel string "
         f"and re-check against tools/leakguard/redact.py REDACT_PATTERNS"
     )
+
+
+def test_openai_pattern_ignores_sk_inside_words():
+    # FP 2026-11-27: URL anchor "#ask-for-user-facing-progress-updates" was redacted.
+    s = "see docs#ask-for-user-facing-progress-updates and task-runner-configuration-options"
+    assert redact(s) == s
+
+
+def test_openai_pattern_still_catches_bare_key():
+    key = "sk-" + "proj" + "A1b2C3d4E5f6G7h8I9j0K1"
+    assert "<REDACTED:OPENAI_API_KEY>" in redact("OPENAI=" + key)
+    assert "<REDACTED:OPENAI_API_KEY>" in redact('"' + key + '"')
