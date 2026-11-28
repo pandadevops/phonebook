@@ -158,7 +158,7 @@ def _base64_blob_replacer(m: re.Match, label: str) -> str:
 REDACT_PATTERNS: list[tuple[str, re.Pattern, Optional[Callable[[re.Match, str], str]]]] = [
     # --- vendor-prefix tokens (highest specificity) ---
     ("ANTHROPIC_API_KEY",     re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"), None),
-    ("OPENAI_API_KEY",        re.compile(r"sk-(?!ant-)[A-Za-z0-9_-]{20,}"), None),
+    ("OPENAI_API_KEY",        re.compile(r"\bsk-(?!ant-)[A-Za-z0-9_-]{20,}"), None),
     ("GITLAB_PAT",            re.compile(r"glpat-[A-Za-z0-9_.-]{20,}"), None),
     ("GITLAB_RUNNER_TOKEN",   re.compile(r"glrt-[A-Za-z0-9_.-]{20,}"), None),
     ("GITHUB_PAT",            re.compile(r"gh[pousr]_[A-Za-z0-9]{36,}"), None),
