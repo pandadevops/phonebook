@@ -29,6 +29,8 @@ Example (POST — Linear GraphQL viewer query):
 """
 from __future__ import annotations
 
+import time
+
 import httpx
 
 from secret_rotator.schema import Verify
@@ -53,17 +55,27 @@ class HttpGetVerifier:
             return "fail", "verify.url required for http_get"
         headers = _render_headers(verify.headers, new_value)
         body = _render(verify.body, new_value) if verify.body is not None else None
-        try:
-            r = httpx.request(
-                verify.method,
-                verify.url,
-                headers=headers,
-                content=body.encode() if body is not None else None,
-                timeout=verify.timeout_sec,
-            )
-        except httpx.HTTPError as e:
-            return "fail", f"request error: {e}"
         target = verify.status_target()
-        if r.status_code != target:
-            return "fail", f"got {r.status_code}, expected {target}"
-        return "ok", None
+        # PAN-759 followup: a consumer restart (docker compose up -d --force-recreate)
+        # immediately precedes this verifier; give the service a bounded window to
+        # come back instead of failing the whole rotation on one premature probe.
+        attempts, last_err = 6, "no attempts made"
+        for attempt in range(1, attempts + 1):
+            try:
+                r = httpx.request(
+                    verify.method,
+                    verify.url,
+                    headers=headers,
+                    content=body.encode() if body is not None else None,
+                    timeout=verify.timeout_sec,
+                )
+            except httpx.HTTPError as e:
+                last_err = f"request error: {e}"
+                r = None
+            if r is not None and r.status_code == target:
+                return "ok", None
+            if r is not None:
+                last_err = f"got {r.status_code}, expected {target}"
+            if attempt < attempts:
+                time.sleep(10)
+        return "fail", f"{last_err} (after {attempts} attempts over ~{attempts * 10}s)"
