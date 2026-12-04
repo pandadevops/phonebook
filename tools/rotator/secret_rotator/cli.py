@@ -941,6 +941,7 @@ def cmd_rotate(
         "saas-render-admin",
         "saas-resend",
         "saas-oci",
+        "saas-portainer",
         "ssh-postgres",
     } | MANUAL_PROVIDER_KINDS
     if secret.provider.kind not in supported_kinds:
