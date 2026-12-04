@@ -223,8 +223,12 @@ def commit_credential_docs(
             log.info("gitflow: nothing staged after add — aborting clean")
             return None
 
+        # No [skip ci] trailer: infra-manager sets
+        # only_allow_merge_if_pipeline_succeeds=true and does not accept
+        # skipped pipelines, so a skipped-pipeline branch is unmergeable and
+        # strands the credential-doc MR on the rebase treadmill (2026-12-04).
         msg = (
-            f"chore(rotator): {secret_name} credential-doc update [skip ci]\n\n"
+            f"chore(rotator): {secret_name} credential-doc update\n\n"
             f"Post-rotation last_rotated/last_verified stamp + rotation-events "
             f"append. No secret values. PAN-759.\n"
         )
