@@ -265,3 +265,26 @@ def test_called_process_error_logs_rc_cmd_stderr(git_repo, caplog, monkeypatch):
     assert "CalledProcessError" in log_text
     assert "rc=128" in log_text
     assert "branch named 'rotator/synthetic' already exists" in log_text
+
+
+def test_commit_message_has_no_skip_ci_trailer(git_repo):
+    """Regression (2026-12-04): infra-manager requires a passing pipeline on
+    every MR and rejects skipped pipelines, so a `[skip ci]` trailer made the
+    auto/rotator-* credential-doc MR permanently unmergeable. The engine must
+    never emit the trailer again."""
+    manifest_path, _, state_dir = git_repo
+    work = manifest_path.parent
+
+    with _no_glab():
+        state = _engine(manifest_path, state_dir).rotate("alpha")
+
+    assert state.step == "done"
+
+    remote = _git(work, "ls-remote", "--heads", "origin")
+    branch = next(
+        ln.split("refs/heads/")[1]
+        for ln in remote.splitlines() if "refs/heads/auto/rotator-" in ln
+    )
+    msg = _git(work, "log", "-1", "--format=%B", f"origin/{branch}")
+    assert "skip ci" not in msg.lower(), msg
+    assert msg.startswith("chore(rotator): "), msg
