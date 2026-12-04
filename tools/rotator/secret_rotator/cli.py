@@ -1125,6 +1125,8 @@ def cmd_rotate_due(
         "saas-anthropic-managed",
         "saas-render-admin",
         "saas-oci",
+        "saas-portainer",
+        "saas-resend",
     }
 
     manifest_path = manifest or find_manifest_path()
