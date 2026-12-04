@@ -15,6 +15,20 @@ post-run breadcrumb (program name + exit code), every payload is redacted
 through `leakguard` value-shapes, and manifest loading drops value-bearing
 fields. The CLI remains the source of truth; the server is a thin adapter.
 
+Two stdio-transport safeguards in `phonebook_use` (regression-tested in
+`tools/phonebook/tests/test_stdio_corruption.py`):
+
+- **Child-output isolation:** the spawned command's stdout/stderr are swapped
+  to a scratch fd for the duration and discarded. Under stdio transport fd 1
+  *is* the MCP JSON-RPC stream; letting a child (docker pull progress, curl
+  bodies, tracebacks) write there corrupts the protocol and the client sees
+  the server as hung/crashed. Output-producing commands belong on the CLI
+  path (`phonebook use <name> -- <cmd>` in a shell).
+- **Wall-clock budget:** a non-exiting command is killed (whole process
+  group) and the tool returns `exit 3` instead of wedging the server's
+  request loop. Default 300s; override with `PHONEBOOK_MCP_USE_TIMEOUT`
+  (seconds; `0` disables).
+
 Register with an MCP client (stdio):
 
 ```json

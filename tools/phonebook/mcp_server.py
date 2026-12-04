@@ -78,7 +78,7 @@ def _run_cli_verb(*verb_argv: str) -> str:
     return "\n".join(parts)
 
 
-def _dispatch(verb_argv: list[str]) -> int:
+def _dispatch(verb_argv: list[str], timeout: float | None = None) -> int:
     """Dispatch a verb directly (no global-flag re-parse) — used by `use`."""
     from phonebook.cli import EXIT_USAGE
 
@@ -86,13 +86,71 @@ def _dispatch(verb_argv: list[str]) -> int:
     manifest = _default_path_manifest()
     if verb == "use":
         cmd_start = rest.index("--") + 1 if "--" in rest else 1
-        return resolve.cmd_use(manifest, rest[0], rest[cmd_start:])
-    raise SystemExit(EXIT_USAGE)
+        return resolve.cmd_use(manifest, rest[0], rest[cmd_start:], timeout=timeout)
+    return EXIT_USAGE
 
 
 def _default_path_manifest() -> Path:
     return _default_config_path("PHONEBOOK_MANIFEST", "secrets-manifest.yaml",
                                 "secrets-manifest.yaml")
+
+
+def _use_timeout() -> float | None:
+    """Budget for the child command spawned by `phonebook_use`.
+
+    A command that never exits (curl without --max-time, docker compose up,
+    a watcher) previously blocked the server's request loop forever — the
+    session saw phonebook as hung. Default 300s; set
+    PHONEBOOK_MCP_USE_TIMEOUT to override, or 0 to disable (not advised
+    under stdio transport).
+    """
+    raw = os.environ.get("PHONEBOOK_MCP_USE_TIMEOUT", "300")
+    try:
+        val = float(raw)
+    except ValueError:
+        val = 300.0
+    return None if val <= 0 else val
+
+
+class _ChildFDRedirect:
+    """fd-level swap of stdout/stderr for the duration of a child spawn.
+
+    Why: under stdio transport, fd 1 is the MCP JSON-RPC protocol stream.
+    Every command run via `use` inherits fd 1/fd 2 (readers.py spawns with
+    only stdin redirected), so its output — docker pull progress lines
+    ("registry.iad", "alpine"), curl bodies, df listings, Python tracebacks —
+    is injected straight into the protocol stream. The client then fails
+    with "Invalid MCP stdio message from phonebook: SyntaxError: JSON Parse
+    error" (752 occurrences in OpenCode logs Oct–Dec 2026), desyncs, and the
+    session sees phonebook as hung or crashed.
+
+    This swaps fd 1/fd 2 to a temp file for the duration and discards the
+    captured bytes. Discard is deliberate: the tool contract is breadcrumb-
+    only (program + exit code), and an unredacted capture on disk would be a
+    leak surface the tool cannot verify. Command output belongs to the CLI
+    path (`phonebook use ... -- cmd` in a shell), where fd 1 is the shell's.
+    """
+
+    def __enter__(self) -> "_ChildFDRedirect":
+        import tempfile
+
+        sys.stdout.flush()
+        sys.stderr.flush()
+        self._saved_out = os.dup(1)
+        self._saved_err = os.dup(2)
+        self._tmp = tempfile.TemporaryFile()
+        os.dup2(self._tmp.fileno(), 1)
+        os.dup2(self._tmp.fileno(), 2)
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.dup2(self._saved_out, 1)
+        os.dup2(self._saved_err, 2)
+        os.close(self._saved_out)
+        os.close(self._saved_err)
+        self._tmp.close()  # captured bytes are never read back
 
 
 def _meta_only(entry: dict) -> dict:
@@ -210,11 +268,16 @@ def phonebook_use(name: str, command: list[str]) -> dict:
 
     Returns only the post-run breadcrumb (program name + exit code), exactly
     like the CLI. Command runs via argv array (no shell). If the credential
-    has no Mac source-of-truth (rbw|sops), the call fails loudly.
+    has no Mac source-of-truth (rbw|sops), the call fails loudly. The child
+    command's own stdout/stderr are captured to a scratch file and DISCARDED
+    (value-free contract; under stdio transport they would otherwise corrupt
+    the MCP protocol stream). Under the hood the child gets a wall-clock
+    budget (PHONEBOOK_MCP_USE_TIMEOUT, default 300s) so a non-exiting command
+    is killed instead of wedging the server.
 
     Args:
         name: canonical phonebook key.
-        command: argv vector, e.g. ["curl", "-s", "https://api.example.com"].
+        command: argv vector, e.g. ["curl", "-s", "https://example.com"].
     """
     guard = _check_xtrace()
     if guard != EXIT_OK:
@@ -235,7 +298,8 @@ def phonebook_use(name: str, command: list[str]) -> dict:
                 "error": _clean(f"'{name}' not in manifest — try phonebook_find('{name}')")}
 
     try:
-        rc = _dispatch(["use", name, "--", *command])
+        with _ChildFDRedirect():
+            rc = _dispatch(["use", name, "--", *command], timeout=_use_timeout())
     except Exception as exc:  # noqa: BLE001 — fail closed, redacted, no value echo
         return {"ok": False, "error": _clean(f"{type(exc).__name__}: {exc}")}
     return {
@@ -244,11 +308,6 @@ def phonebook_use(name: str, command: list[str]) -> dict:
         "program": _clean(command[0]),
         "exit": rc,
     }
-
-
-def _default_path_manifest() -> Path:
-    return _default_config_path("PHONEBOOK_MANIFEST", "secrets-manifest.yaml",
-                                "secrets-manifest.yaml")
 
 
 def main(argv: list[str] | None = None) -> int:
