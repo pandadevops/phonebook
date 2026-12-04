@@ -113,9 +113,11 @@ def _emit_inplace(secret: dict, name: str, host: str, rest: list[str]) -> int:
     return EXIT_OK
 
 
-def cmd_use(manifest_path: Path, name: str, rest: list[str]) -> int:
+def cmd_use(manifest_path: Path, name: str, rest: list[str],
+            timeout: float | None = None) -> int:
     from phonebook.cli import EXIT_USAGE, EXIT_NOT_FOUND, EXIT_NO_SOT, EXIT_GENERIC
     from phonebook import readers
+    import subprocess
     import sys
 
     # argparse.REMAINDER may or may not include the leading '--' separator,
@@ -151,15 +153,24 @@ def cmd_use(manifest_path: Path, name: str, rest: list[str]) -> int:
     rc: int
     try:
         if fmt == "rbw":
-            rc = readers.run_rbw_form(sot["vault_item"], cmd, prefer_stdin=True)
+            rc = readers.run_rbw_form(sot["vault_item"], cmd, prefer_stdin=True,
+                                      timeout=timeout)
         elif fmt == "sops":
-            rc = readers.run_sops_form(sot["path"], sot["key"], cmd)
+            rc = readers.run_sops_form(sot["path"], sot["key"], cmd, timeout=timeout)
         else:
             # Picker at line 56 restricts to rbw|sops; reaching here = schema-invariant violation.
             print(f"ERROR: unsupported format={fmt} for {name} (picker bug)", file=sys.stderr)
             return EXIT_GENERIC
     except NotImplementedError as e:
         print(f"ERROR: {e}", file=sys.stderr)
+        return EXIT_GENERIC
+    except subprocess.TimeoutExpired:
+        # Child (or its subprocess tree) exceeded the caller's budget and was
+        # killed. Fail closed with an actionable, value-free message — a hung
+        # child must never wedge the caller (MCP stdio = one blocked read).
+        budget = f"{timeout:.0f}s" if timeout is not None else "budget"
+        print(f"ERROR: command timed out after {budget} and was killed",
+              file=sys.stderr)
         return EXIT_GENERIC
 
     _log_lookup(name=name, fmt=fmt, exit_code=rc)
