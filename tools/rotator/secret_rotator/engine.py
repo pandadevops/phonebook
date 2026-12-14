@@ -293,7 +293,17 @@ class RotationEngine:
         # A prior manual capture has a non-provider label (manual-...), not an
         # upstream token ID. Probe the current consumer before an API rotation
         # so account-token revoke targets the real Cloudflare token ID.
-        needs_probe = state.old_key_id is None or state.old_key_id.startswith("manual-")
+        # Vault-prestaged providers (probe_vault_is_new_value, e.g.
+        # saas-anthropic-managed) REQUIRE the operator to pre-stage the NEW
+        # value into the vault BEFORE rotate — the documented capture step.
+        # read_current() on the vault consumer therefore returns the NEW
+        # value, and probing it would bind old_key_id to the key this run is
+        # about to adopt, so revoke_old would disable the live new key
+        # (2026-12-14 anthropic-api-key incident). Never probe those; the
+        # post-mint guard below resolves the true old id instead.
+        needs_probe = not getattr(provider, "probe_vault_is_new_value", False) and (
+            state.old_key_id is None or state.old_key_id.startswith("manual-")
+        )
         if needs_probe and hasattr(provider, "identity_probe"):
             for c in secret.consumers:
                 try:
@@ -328,6 +338,50 @@ class RotationEngine:
             # cannot catch. Fail closed: surface the exception class only.
             raise EngineError(f"provider mint failed: {e.__class__.__name__}") from None
         state.protect_values([new_value])
+        # Post-mint guard for vault-prestaged providers (probe_vault_is_new_value)
+        # and universal collision guard:
+        # - For prestaged providers the vault value is the NEW value by the time
+        #   rotate runs, so a missing old_key_id (lost/first state) can only be
+        #   resolved from the provider's own active-key list — never by probing
+        #   the vault. Ask the provider for the true old id.
+        # - old_key_id equal to the adopted key's id is always wrong — that id
+        #   IS the new key (2026-12-14 anthropic-api-key incident: revoke_old
+        #   then disabled the live new key and every consumer 401'd). Resolve
+        #   the true old id, or drop the target so revoke_old stays a no-op —
+        #   an un-revoked old key accumulates, which is recoverable, unlike a
+        #   disabled live key.
+        guard_needed = (state.old_key_id == new_key_id) or (
+            getattr(provider, "probe_vault_is_new_value", False) and not state.old_key_id
+        )
+        if guard_needed:
+            resolver = getattr(provider, "resolve_old_key_id", None)
+            resolved = None
+            if callable(resolver):
+                try:
+                    resolved = resolver(secret.provider, new_key_id)
+                except Exception as e:  # noqa: BLE001 — fail safe, not fail open
+                    log.warning(
+                        "[%s] resolve_old_key_id failed: %s",
+                        secret.name,
+                        e.__class__.__name__,
+                    )
+            if resolved and resolved != new_key_id:
+                if state.old_key_id == new_key_id:
+                    log.warning(
+                        "[%s] old_key_id collided with new key id — resolved true old key %s",
+                        secret.name,
+                        resolved,
+                    )
+                state.old_key_id = resolved
+            else:
+                if state.old_key_id == new_key_id:
+                    log.warning(
+                        "[%s] old_key_id collided with new key id — cleared revoke target "
+                        "(previous key left active; revoke it manually)",
+                        secret.name,
+                    )
+                state.old_key_id = None
+            save_state(self.state_dir, state)
         state.new_key_id = new_key_id
         state.touch("created")
         save_state(self.state_dir, state)
