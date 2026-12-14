@@ -198,7 +198,57 @@ class AnthropicManagedProvider:
     fresh (no old_key_id). revoke_old is a no-op when old_key_id is None.
     First rotation under managed flow records the apikey- id; subsequent
     rotations are autonomous on the disable-old half.
+
+    Vault-prestaged flow: because the operator pre-stages the NEW value into
+    the vault BEFORE rotate (step 2 is a precondition of step 3), reading the
+    current vault value during a rotation yields the NEW key, never the old
+    one. `probe_vault_is_new_value` tells the engine's identity-probe
+    fallback to skip vault consumers, and `resolve_old_key_id` provides the
+    correct old id when state carry-forward is missing (2026-12-14 incident:
+    the probe bound old_key_id to the new key's id and revoke_old disabled
+    the live new key).
     """
+
+    # Engine contract: see class docstring. When True, _step_create must not
+    # run the read_current()/identity_probe() pre-flight — the vault already
+    # holds the NEW value by the time rotate runs.
+    probe_vault_is_new_value = True
+
+    def resolve_old_key_id(self, provider: Provider, exclude_key_id: str | None) -> str | None:
+        """Best-effort id of the still-active key that is NOT the new one.
+
+        The true old key in the prestaged-vault flow is the newest ACTIVE org
+        key other than the newly adopted one. Returns None when the admin
+        token lacks list scope, the API fails, or no other active key exists
+        (first rotation under this flow) — callers treat None as "no safe
+        revoke target".
+        """
+        if not provider.revoke_admin_ref:
+            return None
+        try:
+            admin = _resolve_ref(provider.revoke_admin_ref, "ANTHROPIC_ADMIN_KEY")
+            resp = _http(
+                "GET",
+                f"{ANTHROPIC_API_BASE}/v1/organizations/api_keys?limit=100&status=active",
+                {"x-api-key": admin},
+            )
+        except RuntimeError:
+            return None
+        candidates = [
+            k
+            for k in (resp.get("data") or [])
+            if k.get("id")
+            and str(k.get("id")) != (exclude_key_id or "")
+            # Client-side backstop in case the server ignores the
+            # status=active query param (revoking an already-inactive key
+            # would be harmless, but picking a non-active key as the old
+            # target misstates which credential was live).
+            and (k.get("status") or "active") == "active"
+        ]
+        if not candidates:
+            return None
+        candidates.sort(key=lambda k: k.get("created_at") or "", reverse=True)
+        return str(candidates[0]["id"])
 
     def create_new_value(self, provider: Provider) -> tuple[str, str]:
         if not provider.admin_key_ref:
