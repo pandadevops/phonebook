@@ -125,7 +125,8 @@ def test_resolve_old_key_id_picks_newest_active_excluding_new():
             {"id": "apikey_ghost", "created_at": "2026-11-01T00:00:00Z", "status": "inactive"},
         ]
     }
-    with patch("secret_rotator.providers.anthropic._http", return_value=list_resp) as mock_http:
+    with patch("secret_rotator.providers.anthropic._resolve_ref", side_effect=_stub_resolve_ref), \
+         patch("secret_rotator.providers.anthropic._http", return_value=list_resp) as mock_http:
         out = AnthropicManagedProvider().resolve_old_key_id(p, "apikey_new")
     assert out == "apikey_old"
     args, _ = mock_http.call_args
@@ -135,7 +136,8 @@ def test_resolve_old_key_id_picks_newest_active_excluding_new():
 def test_resolve_old_key_id_none_when_only_new_is_active():
     p = _provider()
     list_resp = {"data": [{"id": "apikey_new", "created_at": "2026-12-14T13:28:04Z"}]}
-    with patch("secret_rotator.providers.anthropic._http", return_value=list_resp):
+    with patch("secret_rotator.providers.anthropic._resolve_ref", side_effect=_stub_resolve_ref), \
+         patch("secret_rotator.providers.anthropic._http", return_value=list_resp):
         assert AnthropicManagedProvider().resolve_old_key_id(p, "apikey_new") is None
 
 
@@ -148,13 +150,25 @@ def test_resolve_old_key_id_none_without_exclude_match():
             {"id": "apikey_b", "created_at": "2026-05-01T00:00:00Z"},
         ]
     }
-    with patch("secret_rotator.providers.anthropic._http", return_value=list_resp):
+    with patch("secret_rotator.providers.anthropic._resolve_ref", side_effect=_stub_resolve_ref), \
+         patch("secret_rotator.providers.anthropic._http", return_value=list_resp):
         assert AnthropicManagedProvider().resolve_old_key_id(p, None) == "apikey_a"
 
 
 def test_resolve_old_key_id_none_on_api_failure():
     p = _provider()
-    with patch("secret_rotator.providers.anthropic._http", side_effect=RuntimeError("boom")):
+    with patch("secret_rotator.providers.anthropic._resolve_ref", side_effect=_stub_resolve_ref), \
+         patch("secret_rotator.providers.anthropic._http", side_effect=RuntimeError("boom")):
+        assert AnthropicManagedProvider().resolve_old_key_id(p, "apikey_new") is None
+
+
+def test_resolve_old_key_id_none_when_rbw_missing():
+    """Linux CI has no rbw binary: OSError from _resolve_ref must fail safe (None)."""
+    p = _provider()
+    with patch(
+        "secret_rotator.providers.anthropic._resolve_ref",
+        side_effect=FileNotFoundError(2, "No such file or directory: 'rbw'"),
+    ):
         assert AnthropicManagedProvider().resolve_old_key_id(p, "apikey_new") is None
 
 

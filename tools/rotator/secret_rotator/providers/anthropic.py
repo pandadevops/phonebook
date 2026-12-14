@@ -232,7 +232,12 @@ class AnthropicManagedProvider:
                 f"{ANTHROPIC_API_BASE}/v1/organizations/api_keys?limit=100&status=active",
                 {"x-api-key": admin},
             )
-        except RuntimeError:
+        except Exception:  # noqa: BLE001 — best-effort by contract; fail safe (None = no revoke target)
+            # Includes RuntimeError (HTTP failures), FileNotFoundError/OSError
+            # (rbw not installed — Linux CI), and vault-locked/timeout errors.
+            # The engine's post-mint guard then clears the revoke target, which
+            # leaves an old key active (recoverable) instead of risking a
+            # blind revoke.
             return None
         candidates = [
             k
