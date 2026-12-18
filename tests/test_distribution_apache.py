@@ -42,7 +42,7 @@ def test_module_versions_match_pyproject():
 
     data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     expected = data["project"]["version"]
-    assert expected == "0.2.1"
+    assert expected == "0.2.2"
     assert leakguard.__version__ == expected
     assert phonebook.__version__ == expected
     assert secret_rotator.__version__ == expected
@@ -60,11 +60,16 @@ def test_root_skills_match_module_skills():
 
 
 def test_built_wheel_bundles_license_notice_and_no_secrets(tmp_path: Path):
+    import sys
+
     uv = shutil.which("uv")
-    if not uv:
-        pytest.skip("uv binary not on PATH")
+    build_cmd = (
+        [uv, "build", "--wheel", "--out-dir", str(tmp_path), str(REPO_ROOT)]
+        if uv
+        else [sys.executable, "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(tmp_path), str(REPO_ROOT)]
+    )
     r = subprocess.run(
-        [uv, "build", "--wheel", "--out-dir", str(tmp_path), str(REPO_ROOT)],
+        build_cmd,
         capture_output=True,
         text=True,
         timeout=120,

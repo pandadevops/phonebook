@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.2.2] — 2026-12-17
+
+### Fixed
+- **Error Surfacing & Test Hygiene:** Replaced silent `except Exception: pass` blocks in `resolve._load_host_aliases`, `cli.rotate_due --batch-mr`, and `runner.{_notify_alert,runner_tick}` with explicit value-free `stderr`/console diagnostics; added `pip wheel` fallback to `test_built_wheel_bundles_license_notice_and_no_secrets` so wheel license assertions never skip when `uv` is absent.
+- **Documentation Alignment:** Updated `README.md`, `docs/USER_MANUAL.md`, and `tools/rotator/README.md` to reflect root `--manifest` + XDG `~/.config/phonebook/` fallback, `HostSlug` cross-platform portability, and CLI-first agent integration.
+
+---
+
 ## [0.2.1] — 2026-12-17
 
 ### Fixed

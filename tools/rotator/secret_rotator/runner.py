@@ -179,9 +179,9 @@ def _notify_alert(cfg: dict, message: str) -> None:
     cmd = cfg.get("notify_command")
     if isinstance(cmd, list) and cmd:
         try:
-            subprocess.run([*cmd, message], capture_output=True, text=True, timeout=15)
-        except Exception:
-            pass
+            subprocess.run([*cmd, message], capture_output=True, text=True, timeout=15, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"[secret-rotate] notify_command failed: {exc.__class__.__name__}", file=sys.stderr)
 
 
 def runner_tick(
@@ -247,8 +247,8 @@ def runner_tick(
                 batch_paths.append(pb_doc)
             try:
                 commit_credential_docs(repo_root, batch_paths, f"batch-{len(rotated)}", dry_run=False)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 — rotation already succeeded
+                print(f"[secret-rotate] batch credential-doc commit skipped: {exc.__class__.__name__}", file=sys.stderr)
 
     hb_path = Path(cfg.get("heartbeat_path") or (state_dir("phonebook") / "runner.heartbeat")).expanduser()
     if not dry_run and not broken and not failed:

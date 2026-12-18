@@ -22,6 +22,8 @@ def _load_secrets(manifest_path: Path) -> list[dict]:
 
 def _load_host_aliases(manifest_path: Path | None = None) -> dict[str, str]:
     """Load friendly host aliases from manifest `host_aliases` + optional config.toml."""
+    import sys
+
     aliases: dict[str, str] = {}
     cfg_path = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "phonebook" / "config.toml"
     if cfg_path.is_file():
@@ -31,15 +33,15 @@ def _load_host_aliases(manifest_path: Path | None = None) -> dict[str, str]:
             cfg = tomllib.loads(cfg_path.read_text())
             for k, v in (cfg.get("host_aliases") or {}).items():
                 aliases[str(k).lower()] = str(v)
-        except Exception:
-            pass
+        except (OSError, ValueError) as exc:
+            print(f"[phonebook] warning: unreadable config {cfg_path}: {exc.__class__.__name__}", file=sys.stderr)
     if manifest_path is not None and manifest_path.is_file():
         try:
             data = _load_manifest_data(manifest_path)
             for k, v in (data.get("host_aliases") or {}).items():
                 aliases[str(k).lower()] = str(v)
-        except Exception:
-            pass
+        except (OSError, yaml.YAMLError, AttributeError) as exc:
+            print(f"[phonebook] warning: unreadable host_aliases in {manifest_path}: {exc.__class__.__name__}", file=sys.stderr)
     return aliases
 
 
