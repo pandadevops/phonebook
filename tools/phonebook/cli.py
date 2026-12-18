@@ -88,6 +88,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_use = sub.add_parser("use", allow_abbrev=False, add_help=False,
                            help="run cmd with secret injected (no argv exposure)")
     p_use.add_argument("-h", "--help", action="help", help="display usage message and exit")
+    p_use.add_argument("--env", dest="env_var", default=None,
+                       help="inject secret via child env var instead of stdin")
     p_use.add_argument("name")
     p_use.add_argument("rest", nargs=argparse.REMAINDER, help="-- <cmd> [args...]")
     p_where = sub.add_parser("where", allow_abbrev=False, add_help=False,
@@ -162,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_where(args.manifest, args.name, args.host, args.rest, json_out=args.json_out)
     if args.verb == "use":
         from phonebook.resolve import cmd_use
-        return cmd_use(args.manifest, args.name, args.rest)
+        return cmd_use(args.manifest, args.name, args.rest, env_var=args.env_var)
     if args.verb == "coverage":
         from phonebook.resolve import cmd_coverage
         return cmd_coverage(args.manifest, json_out=args.json_out)

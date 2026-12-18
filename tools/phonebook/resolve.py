@@ -4,6 +4,7 @@ from pathlib import Path
 import hashlib
 import json
 import os
+import re
 import time
 from urllib import request
 
@@ -180,8 +181,46 @@ def _emit_inplace(secret: dict, name: str, host: str, rest: list[str],
     return EXIT_OK
 
 
+_STDIN_CODE_INTERPRETERS = {
+    "python", "python3", "node", "nodejs", "ruby", "perl",
+    "sh", "bash", "zsh", "dash", "ksh", "php",
+}
+_SHELL_INTERPRETERS = {"sh", "bash", "zsh", "dash", "ksh"}
+_ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _is_interpreter_reading_code_from_stdin(cmd: list[str]) -> bool:
+    """Return True when cmd invokes a script interpreter that will parse stdin as code."""
+    if not cmd:
+        return False
+    base = Path(cmd[0]).name.lower()
+    is_interp = base in _STDIN_CODE_INTERPRETERS or base.startswith("python3.")
+    if not is_interp:
+        return False
+    args = cmd[1:]
+    if not args:
+        return True
+    is_shell = base in _SHELL_INTERPRETERS
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "-":
+            return True
+        if arg == "--":
+            return False
+        if arg in {"-c", "-e", "-m", "--eval"}:
+            return False
+        if is_shell and arg == "-s":
+            return "-c" not in args
+        if arg.startswith("-"):
+            i += 1
+            continue
+        return False
+    return False
+
+
 def cmd_use(manifest_path: Path, name: str, rest: list[str],
-            timeout: float | None = None) -> int:
+            timeout: float | None = None, env_var: str | None = None) -> int:
     from phonebook.cli import EXIT_USAGE, EXIT_NOT_FOUND, EXIT_NO_SOT, EXIT_GENERIC
     from phonebook import readers
     import subprocess
@@ -192,9 +231,22 @@ def cmd_use(manifest_path: Path, name: str, rest: list[str],
     if rest and rest[0] == "--":
         rest = rest[1:]
     if not rest:
-        print("ERROR: usage: phonebook use <name> -- <cmd>...", file=sys.stderr)
+        print("ERROR: usage: phonebook use [--env VAR] <name> -- <cmd>...", file=sys.stderr)
         return EXIT_USAGE
     cmd = rest
+
+    if env_var is not None:
+        if not _ENV_VAR_RE.fullmatch(env_var):
+            print("ERROR: --env requires a valid environment variable name ([A-Za-z_][A-Za-z0-9_]*)",
+                  file=sys.stderr)
+            return EXIT_USAGE
+    elif _is_interpreter_reading_code_from_stdin(cmd):
+        print(
+            f"ERROR: refusing to pipe secret into {cmd[0]} stdin when it reads code from stdin "
+            "(traceback leak risk). Use `--env VAR` or pass inline code with `-c`/`-e`.",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
 
     secrets = _load_secrets(manifest_path)
     secret = next((s for s in secrets if s["name"] == name), None)
@@ -226,10 +278,14 @@ def cmd_use(manifest_path: Path, name: str, rest: list[str],
     rc: int
     try:
         if fmt == "rbw":
-            rc = readers.run_rbw_form(sot["vault_item"], cmd, prefer_stdin=True,
-                                      timeout=timeout)
+            rc = readers.run_rbw_form(
+                sot["vault_item"], cmd, prefer_stdin=(env_var is None),
+                env_var=env_var, timeout=timeout,
+            )
         elif fmt == "sops":
-            rc = readers.run_sops_form(sot["path"], sot["key"], cmd, timeout=timeout)
+            rc = readers.run_sops_form(
+                sot["path"], sot["key"], cmd, env_var=env_var, timeout=timeout,
+            )
         else:
             # Picker at line 56 restricts to rbw|sops; reaching here = schema-invariant violation.
             print(f"ERROR: unsupported format={fmt} for {name} (picker bug)", file=sys.stderr)
@@ -247,11 +303,12 @@ def cmd_use(manifest_path: Path, name: str, rest: list[str],
         return EXIT_GENERIC
 
     _log_lookup(name=name, fmt=fmt, exit_code=rc)
-    # Breadcrumb (stderr) — confirms the stdin injection happened, so an agent
+    # Breadcrumb (stderr) — confirms the injection happened, so an agent
     # reading the wrong channel doesn't conclude the helper is "broken/not wired"
     # (the opacity that cost two sessions ~15 turns each). NEVER prints the value.
     # Only the program name — not full argv (which may itself hold sensitive args).
-    sys.stderr.write(f"[phonebook] injected '{name}' via stdin into: {cmd[0]}\n")
+    channel = f"env:{env_var}" if env_var is not None else "stdin"
+    sys.stderr.write(f"[phonebook] injected '{name}' via {channel} into: {cmd[0]}\n")
     return rc
 
 
