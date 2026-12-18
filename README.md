@@ -165,21 +165,19 @@ args = []
 
 ## Configuration Path Resolution
 
-`phonebook` and `phonebook-mcp` resolve manifest and rendered-index paths independently in this order:
+`phonebook`, `phonebook-mcp`, and `secret-rotate` all resolve manifest paths in this order:
 
-1. **CLI flags:** `--manifest PATH` / `--phonebook PATH` (`--doc PATH` on `phonebook-mcp`)
+1. **CLI flags:** `--manifest PATH` (accepted both on the root command and on `secret-rotate` subcommands)
 2. **Environment variables:** `PHONEBOOK_MANIFEST` / `PHONEBOOK_DOC`
-3. **Repo-local paths (if present in `cwd`):** `./secrets-manifest.yaml` and `./docs/security/PHONEBOOK.md`
+3. **Repo-local paths:** `./secrets-manifest.yaml` (with upward walk from `cwd` in `secret-rotate`) and `./docs/security/PHONEBOOK.md`
 4. **XDG config fallback:** `${XDG_CONFIG_HOME:-~/.config}/phonebook/secrets-manifest.yaml` and `PHONEBOOK.md`
-
-> **Important (`secret-rotate` difference):** `secret-rotate` walks upward from `cwd` looking for `secrets-manifest.yaml` and does not automatically fall back to `~/.config/phonebook/`. Outside a manifest repository, always pass `--manifest PATH` *after* the `secret-rotate` subcommand (for example: `secret-rotate list --manifest ~/.config/phonebook/secrets-manifest.yaml`).
 
 ---
 
 ## Platform & Portability Scope
 
-- **Cross-platform (macOS & Linux):** `leakguard`, `phonebook-mcp` metadata tools (`find`, `where`, `list`, `coverage`, `doctor`), and `secret-rotate` read-only inspection/validation run anywhere with Python 3.11+ and a valid manifest.
-- **Secret injection (`phonebook use` / `phonebook_use`) & live rotation:** Require the configured source-of-truth reader (`rbw` unlocked Bitwarden/Vaultwarden agent or `sops` + `age` key) and currently check for a `host: mac` source-of-truth entry in `locations[]`. Installing the CLI on Linux does not automatically provision vault readers or cross-host secret retrieval.
+- **Cross-platform (macOS, Linux glibc/musl, and Windows WSL2):** `leakguard`, `phonebook` (`--json`, `hook`, `integrate`, `reconcile`), `phonebook-mcp`, and `secret-rotate` run anywhere with Python 3.11+ and a valid manifest, with DrvFs lock fallbacks and CRLF stdin sanitization on WSL2.
+- **Secret injection (`phonebook use`) & live rotation:** Require the configured source-of-truth reader (`rbw` unlocked Bitwarden/Vaultwarden agent, `sops` + `age` key, or an installed `phonebook.backends` plugin) on the host matching a `role: source_of_truth` entry in `locations[]` (`PHONEBOOK_LOCAL_HOST` or local hostname slug).
 
 ---
 

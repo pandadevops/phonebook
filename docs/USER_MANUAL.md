@@ -74,9 +74,9 @@ phonebook doctor
 
 ---
 
-## 3. Connecting AI Agents via MCP (`phonebook-mcp`)
+## 3. Connecting AI Agents (CLI-First + Optional `phonebook-mcp`)
 
-Prefer MCP for discovery (`phonebook_find`, `phonebook_where`, `phonebook_list`, `phonebook_coverage`, `phonebook_doctor`) and zero-output side-effect commands (`phonebook_use`).
+For shell-capable coding TUIs (Antigravity, Claude Code, Codex, OpenCode), install the bundled `SKILL.md` definitions (`phonebook integrate --target all`) and prefer the `phonebook` CLI (`--json` for metadata discovery, `phonebook use <key> -- <cmd>` for stdin injection). Use the optional `phonebook-mcp` server (`phonebook-sec[mcp]`) for sandboxed/no-shell agents or zero-output side-effect commands (`phonebook_use`).
 
 ### Client Configuration Matrix
 

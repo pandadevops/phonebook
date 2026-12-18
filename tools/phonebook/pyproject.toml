@@ -1,6 +1,6 @@
 [project]
 name = "phonebook"
-version = "0.2.1"
+version = "0.2.2"
 description = "Value-free credential index, stdin injection CLI, and optional MCP server."
 requires-python = ">=3.11"
 license = "Apache-2.0"

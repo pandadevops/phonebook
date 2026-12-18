@@ -36,7 +36,7 @@ bash scripts/install-phonebook.sh
 
 ### Manifest Discovery
 
-`find_manifest_path()` walks upward from `cwd` to locate `secrets-manifest.yaml`. Unlike `phonebook`, `secret-rotate` does **not** automatically fall back to `~/.config/phonebook/`. When running outside a manifest repository, pass `--manifest PATH` **after** the subcommand:
+`find_manifest_path()` resolves `--manifest PATH` (accepted both on the root `secret-rotate` command and on subcommands), then `PHONEBOOK_MANIFEST`, then walks upward from `cwd` for `secrets-manifest.yaml`, and finally falls back to `${XDG_CONFIG_HOME:-~/.config}/phonebook/secrets-manifest.yaml`:
 
 ```bash
 secret-rotate schema-version --manifest /path/to/secrets-manifest.yaml

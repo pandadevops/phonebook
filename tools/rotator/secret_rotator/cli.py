@@ -1315,8 +1315,8 @@ def cmd_rotate_due(
             paths.append(pb_doc)
         try:
             commit_credential_docs(repo_root, paths, f"batch-{rotated}", dry_run=False)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 — rotation already succeeded
+            console.print(f"[yellow]batch-mr commit skipped: {exc.__class__.__name__}[/yellow]")
 
     if failed:
         raise typer.Exit(1)
