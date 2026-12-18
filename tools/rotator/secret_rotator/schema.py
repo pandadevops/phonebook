@@ -490,11 +490,11 @@ class Secret(BaseModel):
 def _has_local_sot(secret, sot_host: Optional[str] = None) -> bool:
     """Return True if `secret` declares a durable rbw|sops source_of_truth.
 
-    When `sot_host` (or env `PHONEBOOK_LOCAL_HOST`) is provided, restricts to
+    When `sot_host` is explicitly provided (e.g., `_has_mac_sot`), restricts to
     that host; otherwise any valid host with format in {rbw, sops} and
     role=source_of_truth satisfies the invariant.
     """
-    target_host = sot_host if sot_host is not None else os.environ.get("PHONEBOOK_LOCAL_HOST")
+    target_host = sot_host
     return any(
         (target_host is None or location.host == target_host)
         and location.format in {"rbw", "sops"}

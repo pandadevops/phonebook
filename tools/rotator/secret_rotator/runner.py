@@ -33,8 +33,13 @@ def _is_macos_host(host: str) -> bool:
     return host.lower() in {"mac", "macos", "darwin", "workstation"}
 
 
-def plan_due_for_host(manifest: Manifest, for_host: str) -> list[HostPlanItem]:
-    """Partition overdue/never-rotated entries for `for_host`.
+def plan_due_for_host(
+    manifest: Manifest,
+    for_host: str,
+    *,
+    include_never: bool = False,
+) -> list[HostPlanItem]:
+    """Partition overdue (and optionally never-rotated) entries for `for_host`.
 
     Distinguishes:
       - `safe`: all consumers executable on `for_host`
@@ -42,7 +47,9 @@ def plan_due_for_host(manifest: Manifest, for_host: str) -> list[HostPlanItem]:
       - `preflight_broken`: consumer should run here, but local prereq is missing (e.g. missing SSH key)
     """
     today = date.today()
-    due = manifest.by_status("overdue", today) + manifest.by_status("never", today)
+    due = manifest.by_status("overdue", today) + (
+        manifest.by_status("never", today) if include_never else []
+    )
     items: list[HostPlanItem] = []
 
     for s in due:

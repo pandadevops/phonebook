@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.2.4] — 2026-12-18
+
+### Fixed
+- **Unattended Runner Safety (`plan_due_for_host`):** Excluded `last_rotated: null` (`status == "never"`) bootstrap/un-wired entries by default (`include_never=False`) so `runner tick` never auto-rotates uninitialized entries without explicit `include_never=True`.
+- **Cross-Host Schema Validation (`_has_local_sot`):** Stopped restricting `schema_version >= 2` manifest validation via `PHONEBOOK_LOCAL_HOST`, allowing non-Mac hosts with `PHONEBOOK_LOCAL_HOST` exported to validate shared Vaultwarden `host: mac` SoTs cleanly.
+- **Linux Verifier Token Inheritance:** Inherited `consumer.token_ref` onto `verify.token_ref` in `RotationEngine._step_verify` and replaced unhandled `FileNotFoundError` in `verifiers/gitlab.py` when macOS `security` CLI is absent with a clean `RuntimeError`.
+
+---
+
 ## [0.2.3] — 2026-12-18
 
 ### Added & Fixed

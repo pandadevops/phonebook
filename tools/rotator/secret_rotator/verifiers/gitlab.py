@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import urllib.error
 import urllib.parse
@@ -38,6 +39,8 @@ def _resolve_token(token_ref: str | None = None) -> str:
     env = os.environ.get("GITLAB_TOKEN")
     if env:
         return env
+    if shutil.which("security") is None:
+        raise RuntimeError("GITLAB_TOKEN not set and macOS Keychain 'security' CLI unavailable.")
     out = subprocess.run(
         ["security", "find-internet-password", "-s", "gitlab.pandaops.dev", "-w"],
         capture_output=True,

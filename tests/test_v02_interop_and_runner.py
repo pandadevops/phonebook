@@ -251,3 +251,37 @@ def test_runner_reconcile_only_vault_render_and_service_path(tmp_path: Path, mon
     # 4) NOTICE contains no private gitlab.pandaops.dev URL
     notice = (Path(__file__).resolve().parents[1] / "NOTICE").read_text()
     assert "gitlab.pandaops.dev" not in notice
+
+
+def test_runner_skips_never_rotated_and_local_host_schema_and_linux_gitlab_verifier(tmp_path: Path, monkeypatch):
+    import pytest
+    from secret_rotator.schema import Consumer, Location, Manifest, Provider, Rotation, Secret
+    from secret_rotator.verifiers.gitlab import _resolve_token
+
+    # (a) plan_due_for_host skips last_rotated=None by default, includes when include_never=True
+    m = Manifest(
+        schema_version=2,
+        secrets=[
+            Secret(
+                name="bootstrap-never",
+                provider=Provider(kind="local"),
+                locations=[Location(host="mac", format="rbw", role="source_of_truth", vault_item="b")],
+                consumers=[Consumer(kind="rotation_log", log_file="rotation-events.md")],
+                rotation=Rotation(cadence_days=90),
+                last_rotated=None,
+            ),
+        ],
+    )
+    assert plan_due_for_host(m, "pi5") == []
+    assert [p.name for p in plan_due_for_host(m, "pi5", include_never=True)] == ["bootstrap-never"]
+
+    # (b) PHONEBOOK_LOCAL_HOST=pi5 does not break schema_version=2 validation for host=mac SoT
+    monkeypatch.setenv("PHONEBOOK_LOCAL_HOST", "pi5")
+    validated = Manifest.model_validate(m.model_dump())
+    assert len(validated.secrets) == 1
+
+    # (c) verifiers/gitlab.py raises RuntimeError (not FileNotFoundError) when 'security' is absent
+    monkeypatch.delenv("GITLAB_TOKEN", raising=False)
+    monkeypatch.setattr("secret_rotator.verifiers.gitlab.shutil.which", lambda _: None)
+    with pytest.raises(RuntimeError, match="unavailable"):
+        _resolve_token(None)
