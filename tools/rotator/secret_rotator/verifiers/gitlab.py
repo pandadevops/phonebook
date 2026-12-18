@@ -1,9 +1,8 @@
 """GitLab CI variable presence verifier.
 
 Historically assumed masked variable values cannot be read back from the
-API — verify is by presence + masked flag. (As of 2026-09-09, the in-house
-GitLab CE at gitlab.pandaops.dev DOES return real masked values over this
-API path; for value comparison use the gitlab-var-drift verifier.)
+API — verify is by presence + masked flag. (On recent GitLab CE, the
+instance DOES return real masked values over this API path; for value
 
 URL convention: verify.url should be the project ID + var key combined,
 e.g. "1/ROTATOR_E2E_CANARY". Falls back to verify.url being a full path.
@@ -20,10 +19,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from secret_rotator._config import default_gitlab_base_url, default_gitlab_host, default_user_agent
 from secret_rotator.schema import Verify
 
-DEFAULT_BASE_URL = "https://gitlab.pandaops.dev"
-DEFAULT_UA = "secret-rotator/0.1 (+https://gitlab.pandaops.dev/pandadevops/infra-manager)"
+DEFAULT_BASE_URL = default_gitlab_base_url()
+DEFAULT_UA = default_user_agent()
 
 
 def _resolve_token(token_ref: str | None = None) -> str:
@@ -42,7 +42,7 @@ def _resolve_token(token_ref: str | None = None) -> str:
     if shutil.which("security") is None:
         raise RuntimeError("GITLAB_TOKEN not set and macOS Keychain 'security' CLI unavailable.")
     out = subprocess.run(
-        ["security", "find-internet-password", "-s", "gitlab.pandaops.dev", "-w"],
+        ["security", "find-internet-password", "-s", default_gitlab_host(), "-w"],
         capture_output=True,
         text=True,
         check=False,

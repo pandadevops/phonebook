@@ -15,7 +15,7 @@ when ``relay_vw_item_name`` is set, the ``user`` metadata field of that
 Vaultwarden item read from ``rbw list --raw`` (metadata-only; the item's
 secret/password value is never fetched or emitted).
 
-NEVER targets dreamfyre/.240 (inline guard, mirrors ssh_json_field).
+Refuses hosts listed in `[ssh].never_ssh_hosts` (`is_never_ssh`).
 """
 from __future__ import annotations
 
@@ -26,26 +26,10 @@ import shlex
 import shutil
 import subprocess
 
+from secret_rotator._config import is_never_ssh as _is_never_ssh
 from secret_rotator.schema import Consumer
 
 log = logging.getLogger("secret_rotator.consumers.docker_mailserver_relay")
-
-# Inline copy of the dreamfyre safety guard (mirrors ssh_json_field /
-# sqlite_field — independent so MR ordering vs audit_consumers doesn't
-# matter).
-_NEVER_SSH_HOSTS = frozenset({
-    "192.168.0.240", "dreamfyre",
-    "d8vee@192.168.0.240", "d8vee@dreamfyre",
-})
-
-
-def _is_never_ssh(host: str) -> bool:
-    h = (host or "").strip()
-    if not h:
-        return False
-    if h in _NEVER_SSH_HOSTS:
-        return True
-    return "@" in h and h.split("@", 1)[1] in _NEVER_SSH_HOSTS
 
 
 # The remote shim receives all secret-bearing data via stdin. Fields are
@@ -142,7 +126,7 @@ class DockerMailserverRelayConsumer:
             raise ValueError("docker_mailserver_relay refuses empty value")
         if _is_never_ssh(consumer.host):
             raise ValueError(
-                f"docker_mailserver_relay refuses to SSH dreamfyre/.240 ({consumer.host})"
+                f"docker_mailserver_relay refuses to SSH never_ssh host ({consumer.host})"
             )
         target = f"docker-mailserver:{consumer.host}:{consumer.relay_domain}"
         if dry_run:

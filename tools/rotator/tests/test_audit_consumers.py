@@ -25,7 +25,8 @@ from secret_rotator.audit_consumers import (
         "d8vee@dreamfyre",
     ],
 )
-def test_never_ssh_hosts_blocked(host):
+def test_never_ssh_hosts_blocked(host, monkeypatch):
+    monkeypatch.setenv("PHONEBOOK_NEVER_SSH_HOSTS", "192.168.0.240,dreamfyre")
     assert is_never_ssh(host) is True
 
 
@@ -43,10 +44,11 @@ def test_safe_hosts_pass(host):
     assert is_never_ssh(host or "") is False
 
 
-def test_probe_skips_dreamfyre():
+def test_probe_skips_dreamfyre(monkeypatch):
+    monkeypatch.setenv("PHONEBOOK_NEVER_SSH_HOSTS", "192.168.0.240,dreamfyre")
     r = probe_ssh_env("any", "d8vee@192.168.0.240", None, "/anything")
-    assert r.status == "skipped:dreamfyre-portainer-only"
-    assert "Portainer" in r.detail
+    assert r.status == "skipped:never-ssh-policy"
+    assert "never_ssh_hosts" in r.detail
 
 
 def test_probe_ok_when_ssh_returns_ok():

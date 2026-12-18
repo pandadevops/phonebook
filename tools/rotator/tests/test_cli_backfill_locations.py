@@ -132,8 +132,11 @@ def _ssh_env_secret(name, host, env_path, env_var):
     }
 
 
-def test_backfill_pass_entry_ssh_env_ip_form(tmp_path):
-    """Consumer.host = 'user@IP' resolves to host-key via ip_map."""
+def test_backfill_pass_entry_ssh_env_ip_form(tmp_path, monkeypatch):
+    """Consumer.host = 'user@IP' resolves to host-key via host_aliases."""
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[hosts.aliases]\n"192.168.0.242" = "pi5"\n')
+    monkeypatch.setenv("PHONEBOOK_CONFIG", str(cfg))
     path = _write_manifest(
         tmp_path,
         [_ssh_env_secret("my-key", "d8vee@192.168.0.242", "/srv/.env", "MY_VAR")],
@@ -149,8 +152,11 @@ def test_backfill_pass_entry_ssh_env_ip_form(tmp_path):
     assert "var=MY_VAR" in result.output
 
 
-def test_backfill_pass_entry_ssh_env_name_form(tmp_path):
-    """Bare host name (atlas) without user@ prefix resolves via name_map."""
+def test_backfill_pass_entry_ssh_env_name_form(tmp_path, monkeypatch):
+    """Bare host name (atlas) without user@ prefix resolves via host_aliases."""
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[hosts.aliases]\n"atlas" = "atlas"\n')
+    monkeypatch.setenv("PHONEBOOK_CONFIG", str(cfg))
     path = _write_manifest(
         tmp_path,
         [_ssh_env_secret("my-key", "atlas", "/etc/atlas.env", "ATLAS_VAR")],

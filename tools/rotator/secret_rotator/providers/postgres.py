@@ -17,7 +17,7 @@ Schema fields (all under provider:):
   pg_username    DB user whose password is rotated
   pg_container   docker container to exec into on the SSH host (optional)
   pg_client_image postgres image for psql fallback when no Python driver
-  pg_ssh_host    SSH jump host, e.g. d8vee@192.168.0.243
+  pg_ssh_host    SSH jump host, e.g. alice@192.0.2.20
   pg_ssh_key     path to SSH private key, e.g. ~/.ssh/atlas_services
 """
 from __future__ import annotations

@@ -32,10 +32,11 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from secret_rotator._config import default_user_agent
 from secret_rotator.schema import Provider
 
 CF_API_BASE = "https://api.cloudflare.com/client/v4"
-DEFAULT_UA = "secret-rotator/0.1 (+https://gitlab.pandaops.dev/pandadevops/infra-manager)"
+DEFAULT_UA = default_user_agent()
 
 
 def _resolve_admin_key(provider: Provider) -> str:

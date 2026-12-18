@@ -12,7 +12,7 @@ the value.
 Schema fields (all live on Provider):
   admin_key_ref         vw://item-name | env://VAR  — admin PAT (api scope)
   key_name              human-readable name embedded in token name
-  gitlab_base_url       optional; defaults to https://gitlab.pandaops.dev
+  gitlab_base_url       optional; defaults to configured gitlab_base_url
   gitlab_user_id        optional; if set, creates user-scoped PAT via admin
                         endpoint (/users/:user_id/personal_access_tokens).
                         If unset, uses /personal_access_tokens (self).
@@ -29,9 +29,9 @@ import urllib.request
 from datetime import date, timedelta
 from typing import Any
 
+from secret_rotator._config import default_gitlab_base_url
 from secret_rotator.schema import Provider
 
-DEFAULT_BASE = "https://gitlab.pandaops.dev"
 DEFAULT_UA = "secret-rotator/0.1 (+gitlab-pat)"
 
 
@@ -87,7 +87,7 @@ def _http(method: str, url: str, headers: dict[str, str], body: dict | None = No
 class GitlabPatProvider:
     def create_new_value(self, provider: Provider) -> tuple[str, str]:
         admin = _resolve_admin_key(provider)
-        base = (getattr(provider, "gitlab_base_url", None) or DEFAULT_BASE).rstrip("/")
+        base = (getattr(provider, "gitlab_base_url", None) or default_gitlab_base_url()).rstrip("/")
         scopes = getattr(provider, "scopes", None) or ["api"]
         user_id = getattr(provider, "gitlab_user_id", None)
         # Token name embeds rotator + timestamp for human audit; non-secret.
@@ -112,7 +112,7 @@ class GitlabPatProvider:
         """Return PAT id for a token, or None on probe failure (used pre-rotate)."""
         if not value:
             return None
-        base = (getattr(provider, "gitlab_base_url", None) or DEFAULT_BASE).rstrip("/")
+        base = (getattr(provider, "gitlab_base_url", None) or default_gitlab_base_url()).rstrip("/")
         try:
             resp = _http(
                 "GET",
@@ -128,7 +128,7 @@ class GitlabPatProvider:
         if not old_key_id:
             return None
         admin = _resolve_admin_key(provider)
-        base = (getattr(provider, "gitlab_base_url", None) or DEFAULT_BASE).rstrip("/")
+        base = (getattr(provider, "gitlab_base_url", None) or default_gitlab_base_url()).rstrip("/")
         try:
             _http(
                 "DELETE",
@@ -180,7 +180,7 @@ class GitlabRunnerTokenProvider:
 
     def create_new_value(self, provider: Provider) -> tuple[str, str]:
         admin = _resolve_admin_key(provider)
-        base = (getattr(provider, "gitlab_base_url", None) or DEFAULT_BASE).rstrip("/")
+        base = (getattr(provider, "gitlab_base_url", None) or default_gitlab_base_url()).rstrip("/")
 
         runner_type = getattr(provider, "gitlab_runner_type", None) or "project_type"
         description = getattr(provider, "gitlab_runner_description", None) or provider.key_name or "rotator-managed"
@@ -218,7 +218,7 @@ class GitlabRunnerTokenProvider:
         if not old_key_id:
             return None
         admin = _resolve_admin_key(provider)
-        base = (getattr(provider, "gitlab_base_url", None) or DEFAULT_BASE).rstrip("/")
+        base = (getattr(provider, "gitlab_base_url", None) or default_gitlab_base_url()).rstrip("/")
         try:
             _http("DELETE", f"{base}/api/v4/runners/{old_key_id}", {"PRIVATE-TOKEN": admin})
         except RuntimeError as e:

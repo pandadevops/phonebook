@@ -74,24 +74,9 @@ app.add_typer(manifest_app, name="manifest")
 
 console = Console()
 
-# PAN-762 — ssh_env Consumer.host resolution maps. Module-level constants so
-# they aren't rebuilt per-consumer in the backfill loop. Update both maps when
-# fleet topology changes (see CLAUDE.md "Infrastructure Fleet" table).
-_SSH_HOST_IP_MAP = {
-    "192.168.0.242": "pi5",
-    "192.168.0.241": "pi4",
-    "192.168.0.243": "atlas",
-    "192.168.0.240": "dreamfyre",
-    "192.168.10.8": "artemis",
-}
-_SSH_HOST_NAME_MAP = {
-    "pi5": "pi5",
-    "pi4": "pi4",
-    "mediaserver": "pi4",
-    "atlas": "atlas",
-    "artemis": "artemis",
-    "dreamfyre": "dreamfyre",
-}
+from secret_rotator._config import host_aliases as _host_aliases, load_user_config as _load_user_config
+
+# PAN-762 — ssh_env Consumer.host resolution maps (loaded from config.toml [hosts.aliases]).
 
 
 def _load_redact():
@@ -386,7 +371,7 @@ def _derive_locations_from_consumers(consumers: list[dict], name: str = "?") -> 
     Mapping rules (spec §6 R1 — D4 invariant rbw|sops at host=mac):
       - vw_entry   → host=mac, format=rbw, role=source_of_truth, vault_item
       - sops       → host=mac, format=sops, role=source_of_truth, path+key
-      - n8n_credential → host=dreamfyre, format=n8n_credential, role=consumer
+      - n8n_credential → host=<n8n_host>, format=n8n_credential, role=consumer
       - ssh_env (with host + env_path + env_var) → host-mapped env_var consumer
 
     Note: keychain consumers intentionally NOT mapped to a Location — D4
@@ -423,17 +408,19 @@ def _derive_locations_from_consumers(consumers: list[dict], name: str = "?") -> 
                 "key": c["sops_field"],
             })
         elif kind == "n8n_credential" and c.get("n8n_credential_id"):
+            n8n_host = str((_load_user_config().get("defaults") or {}).get("n8n_host") or "n8n-host")
             out.append({
-                "host": "dreamfyre",
+                "host": n8n_host,
                 "format": "n8n_credential",
                 "role": "consumer",
                 "n8n_credential_id": c["n8n_credential_id"],
             })
         elif kind == "ssh_env" and c.get("host") and c.get("env_path") and c.get("env_var"):
-            # Consumer.host is full ssh target ("d8vee@192.168.0.242" or "pi5"); resolve to host-key.
+            # Consumer.host is full ssh target ("user@192.0.2.20" or "app-host"); resolve to host-key.
             raw_host = c["host"]
             target = raw_host.split("@", 1)[-1]  # strip optional user@
-            h = _SSH_HOST_IP_MAP.get(target) or _SSH_HOST_NAME_MAP.get(target)
+            aliases = _host_aliases()
+            h = aliases.get(target) or aliases.get(raw_host)
             if h is None:
                 # PAN-762 — unrecognized host MUST NOT silently map to pi5.
                 # Typos, new hosts, and IP changes all flow through here; with
@@ -533,7 +520,7 @@ def cmd_audit_consumers(
 
     Three checks (all default on):
 
-      - ssh_env liveness probes (.240 dreamfyre auto-skipped)
+      - ssh_env liveness probes (never_ssh_hosts auto-skipped)
       - orphan_consumer — manifest references env var not used in repo
       - unmanaged_env_var — repo references secret-shaped env var with
         NO consumer in manifest (allowlist-filtered)
@@ -591,9 +578,9 @@ def cmd_audit_consumers(
             },
             indent=2,
         ))
-        raise typer.Exit(0 if all(p.status in ("ok", "skipped:dreamfyre-portainer-only") for p in probes) and not findings else 1)
+        raise typer.Exit(0 if all(p.status in ("ok", "skipped:never-ssh-policy") for p in probes) and not findings else 1)
 
-    bad_probes = [p for p in probes if p.status not in ("ok", "skipped:dreamfyre-portainer-only")]
+    bad_probes = [p for p in probes if p.status not in ("ok", "skipped:never-ssh-policy")]
     console.print(f"[bold]ssh_env probes:[/] {len(probes)} consumers, {len(bad_probes)} non-ok")
     for p in probes:
         sym = "[green]✓[/]" if p.status == "ok" else (

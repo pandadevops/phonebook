@@ -2,7 +2,7 @@
 
 Writes Cloudflare Tunnel creds.json into a running cloudflared container via
 the Portainer API and restarts the container — for hosts where SSH is
-intentionally blocked (Synology .240 / dreamfyre).
+intentionally blocked (never-SSH appliance).
 
 Pipeline:
   1. Resolve container name → container id via
@@ -18,7 +18,7 @@ connector token is base64-URL-decoded into a JSON object with AccountTag /
 TunnelID / TunnelSecret. cloudflared reads the file on restart.
 
 Schema fields on Consumer (added in schema.py):
-  portainer_base_url            e.g. https://192.168.0.240:9000
+  portainer_base_url            e.g. https://192.0.2.10:9000
   portainer_endpoint_id         int — Portainer environment id
   portainer_container_name      container name (resolved to id at apply time)
   portainer_api_key_ref         vw://item holding the X-API-Key

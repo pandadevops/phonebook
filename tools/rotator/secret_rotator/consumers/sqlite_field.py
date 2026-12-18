@@ -10,9 +10,8 @@ container (`consumer.docker_container` set) or directly on the host
 (`docker_container` unset). The query is parameterized via sqlite3's
 `-cmd` so the new value never lands in `ps`/`history`.
 
-NEVER targets dreamfyre (.240) — `is_never_ssh` from audit_consumers is
-imported and any matching host raises ValueError. Use a Portainer-driven
-path for dreamfyre-hosted SQLite (none today; future PAN ticket if needed).
+Refuses hosts listed in `[ssh].never_ssh_hosts` (`is_never_ssh`).
+Use an API-driven path for API-only appliances.
 
 Manifest schema fields:
   consumer.host                — SSH target (`user@host`)
@@ -36,27 +35,8 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from secret_rotator._config import is_never_ssh as _is_never_ssh
 from secret_rotator.schema import Consumer
-
-# Inline copy of the dreamfyre safety guard (audit_consumers ships in
-# PAN-421 — keep this independent so MR ordering doesn't matter).
-_NEVER_SSH_HOSTS = frozenset({
-    "192.168.0.240",
-    "dreamfyre",
-    "d8vee@192.168.0.240",
-    "d8vee@dreamfyre",
-})
-
-
-def _is_never_ssh(host: str) -> bool:
-    h = (host or "").strip()
-    if not h:
-        return False
-    if h in _NEVER_SSH_HOSTS:
-        return True
-    if "@" in h and h.split("@", 1)[1] in _NEVER_SSH_HOSTS:
-        return True
-    return False
 
 
 class SqliteFieldConsumer:
@@ -81,8 +61,8 @@ class SqliteFieldConsumer:
 
         if _is_never_ssh(consumer.host):
             raise ValueError(
-                f"sqlite_field refuses to SSH dreamfyre/.240 ({consumer.host}); "
-                "use Portainer env 4 path or a different host"
+                f"sqlite_field refuses to SSH never_ssh host ({consumer.host}); "
+                "use an API consumer path or a different host"
             )
 
         target_label = (

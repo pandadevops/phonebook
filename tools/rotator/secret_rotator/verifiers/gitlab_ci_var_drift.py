@@ -16,10 +16,8 @@ constant phrases (["ok"] / "drift: <side>s differ" / "unreadable: masked" /
 
 URL convention matches gitlab-var-present: "<project_id>/<var_key>".
 Token resolution mirrors that verifier: verify.token_ref (rbw) → $GITLAB_TOKEN
-→ Mac Keychain. The live GitLab CE at gitlab.pandaops.dev returns the real
-value for masked variables via this API path (verified 2026-09-09 GET project
-10 — the codebase docstring in verifiers/gitlab.py claiming otherwise predates
-this instance's CE version); if a future GitLab version or a proxy hides
+→ Mac Keychain. Recent GitLab CE versions return the real
+value for masked variables via this API path; if a future GitLab version or a proxy hides
 values, this verifier reports "unreadable: masked" and fail-closes.
 """
 from __future__ import annotations
@@ -32,10 +30,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from secret_rotator._config import default_gitlab_base_url, default_gitlab_host, default_user_agent
 from secret_rotator.schema import Verify
 
-DEFAULT_BASE_URL = "https://gitlab.pandaops.dev"
-DEFAULT_UA = "secret-rotator/0.1 (+https://gitlab.pandaops.dev/pandadevops/infra-manager)"
+DEFAULT_BASE_URL = default_gitlab_base_url()
+DEFAULT_UA = default_user_agent()
 
 _HIDDEN_MARKERS = ("***",)
 
@@ -56,7 +55,7 @@ def _resolve_token(token_ref: str | None = None) -> str:
     if env:
         return env
     out = subprocess.run(
-        ["security", "find-internet-password", "-s", "gitlab.pandaops.dev", "-w"],
+        ["security", "find-internet-password", "-s", default_gitlab_host(), "-w"],
         capture_output=True,
         text=True,
         check=False,

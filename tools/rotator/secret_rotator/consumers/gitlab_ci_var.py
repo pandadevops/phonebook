@@ -5,12 +5,12 @@ Updates a single project variable via the GitLab REST API:
 
 Token resolution (in order):
 1. $GITLAB_TOKEN env (CI / non-interactive use)
-2. Mac Keychain via `security find-internet-password -s gitlab.pandaops.dev -w`
+2. Mac Keychain via `security find-internet-password -s <gitlab-host> -w`
 3. raise — refuse to prompt; rotation flows must run with creds in env or
    a properly ACL'd Keychain item (see plan §5 step 1 for ACL fix).
 
 GitLab base URL is hardcoded for the in-house atlas instance:
-  https://gitlab.pandaops.dev
+  https://gitlab.example.com
 
 Override via $GITLAB_BASE_URL env var if pointing at gitlab.com or another
 host. The path/query encoding follows GitLab spec — variable key is URL-
@@ -34,12 +34,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from secret_rotator._config import default_gitlab_base_url, default_gitlab_host, default_user_agent
 from secret_rotator.schema import Consumer
 
 log = logging.getLogger(__name__)
 
-DEFAULT_BASE_URL = "https://gitlab.pandaops.dev"
-DEFAULT_UA = "secret-rotator/0.1 (+https://gitlab.pandaops.dev/pandadevops/infra-manager)"
+DEFAULT_BASE_URL = default_gitlab_base_url()
+DEFAULT_UA = default_user_agent()
 
 
 def _resolve_token(token_ref: str | None = None) -> str:
@@ -59,7 +60,7 @@ def _resolve_token(token_ref: str | None = None) -> str:
         return env
     # 3. Mac Keychain
     out = subprocess.run(
-        ["security", "find-internet-password", "-s", "gitlab.pandaops.dev", "-w"],
+        ["security", "find-internet-password", "-s", default_gitlab_host(), "-w"],
         capture_output=True, text=True, check=False,
     )
     if out.returncode == 0 and out.stdout.strip():

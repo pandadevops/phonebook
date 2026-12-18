@@ -5,8 +5,8 @@ Calls `security add-internet-password -U -s <service> -a <account> -w <value>`
 flag updates an existing item or creates a new one if absent.
 
 Schema fields:
-  consumer.keychain_service   service name (e.g. `gitlab.pandaops.dev`)
-  consumer.keychain_account   account name (e.g. `d8vee`)
+  consumer.keychain_service   service name (e.g. `gitlab.example.com`)
+  consumer.keychain_account   account name (e.g. `alice`)
   consumer.keychain_kind      "internet" (default) | "generic"
   consumer.keychain_label     optional human label
 

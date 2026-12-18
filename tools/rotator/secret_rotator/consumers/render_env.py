@@ -31,7 +31,9 @@ import urllib.request
 from secret_rotator.schema import Consumer
 
 DEFAULT_BASE_URL = "https://api.render.com"
-DEFAULT_UA = "secret-rotator/0.1 (+https://gitlab.pandaops.dev/pandadevops/infra-manager)"
+from secret_rotator._config import default_user_agent
+
+DEFAULT_UA = default_user_agent()
 
 
 def _resolve_token() -> str:

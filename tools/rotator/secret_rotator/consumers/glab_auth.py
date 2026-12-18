@@ -1,6 +1,6 @@
 """glab_auth consumer — re-sync the glab CLI config from a rotated PAT.
 
-`gitlab-pat-d8vee` has a hidden consumer: the glab CLI config
+A GitLab PAT consumer updates the glab CLI config
 (`~/Library/Application Support/glab-cli/config.yml`, `hosts.<host>.token`).
 After rotation glab keeps the stale token until manually re-set, so
 `glab auth status` fails and every glab/git call 401s
@@ -23,7 +23,7 @@ dependent), and, if `consumer.expected_user` is set, that the block
 reads `Logged in to <host> as <expected_user>` (identity binding).
 
 Schema fields used:
-  consumer.host           → glab hostname (e.g. gitlab.pandaops.dev)
+  consumer.host           → glab hostname (e.g. gitlab.example.com)
   consumer.expected_user  → optional; assert glab auths as this username
 """
 from __future__ import annotations

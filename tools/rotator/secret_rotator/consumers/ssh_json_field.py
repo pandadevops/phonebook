@@ -1,19 +1,10 @@
-"""ssh_json_field — PAN-1113 consumer: set one top-level key in a remote JSON file.
+"""ssh_json_field — consumer: set one top-level key in a remote JSON file.
 
-Original use case (artemis tg-skill-router HTTP-ingest receiver, DECOMMISSIONED
-2026-06-25): a remote headless host read its auth secret from a cold-boot cache
-(`~/.cache/tg-skill-router/secrets.json`, chmod 600) because rbw + pinentry there
-were GUI-only — headless launchd couldn't unlock interactively, so the JSON cache
-was canonical at startup. That receiver + `tg-router-webhook-secret` are now retired
-(the dispatcher ENGINE runs on d8vee-lap in poll mode, which loads the infrabot token
-via phonebook — it never used this path). The consumer stays generic: set one
-top-level key in any remote JSON cache over SSH+stdin — re-point if a future service
-needs the same headless-cache pattern.
-
-Mirrors ssh_env: the new value is piped to a `python3 -c` shim on the remote via
-STDIN — never in argv (so it doesn't show in `ps`, history, or SSH agent logs).
-The shim reads the JSON, sets `data[json_field] = value`, and writes it back
-atomically (`os.replace`) with mode 600.
+Useful when a headless service reads its auth secret from a local JSON cache
+with mode 600. Mirrors ssh_env: the new value is piped to a `python3 -c` shim
+on the remote via STDIN — never in argv (so it doesn't show in `ps`, history,
+or SSH agent logs). The shim reads the JSON, sets `data[json_field] = value`,
+and writes it back atomically (`os.replace`) with mode 600.
 
 Schema fields:
   consumer.host        → ssh target ("user@host")
@@ -22,7 +13,7 @@ Schema fields:
   consumer.json_field  → top-level key to set
   consumer.restart     → optional list of post-write remote shell commands
 
-NEVER targets dreamfyre/.240 (inline guard, mirrors sqlite_field).
+Refuses hosts listed in `[ssh].never_ssh_hosts` (`is_never_ssh`).
 """
 from __future__ import annotations
 
@@ -31,25 +22,10 @@ import os
 import shlex
 import subprocess
 
+from secret_rotator._config import is_never_ssh as _is_never_ssh
 from secret_rotator.schema import Consumer
 
 log = logging.getLogger("secret_rotator.consumers.ssh_json_field")
-
-# Inline dreamfyre safety guard (mirrors sqlite_field — independent so MR
-# ordering vs audit_consumers doesn't matter).
-_NEVER_SSH_HOSTS = frozenset({
-    "192.168.0.240", "dreamfyre",
-    "d8vee@192.168.0.240", "d8vee@dreamfyre",
-})
-
-
-def _is_never_ssh(host: str) -> bool:
-    h = (host or "").strip()
-    if not h:
-        return False
-    if h in _NEVER_SSH_HOSTS:
-        return True
-    return "@" in h and h.split("@", 1)[1] in _NEVER_SSH_HOSTS
 
 
 # Atomic JSON-field write. Reads stdin (the value), fails loud on empty input or
@@ -111,7 +87,7 @@ class SshJsonFieldConsumer:
             raise ValueError("ssh_json_field consumer refuses empty value")
         if _is_never_ssh(consumer.host):
             raise ValueError(
-                f"ssh_json_field refuses to SSH dreamfyre/.240 ({consumer.host})"
+                f"ssh_json_field refuses to SSH never_ssh host ({consumer.host})"
             )
 
         target_label = (

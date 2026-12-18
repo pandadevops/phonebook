@@ -13,24 +13,9 @@ import subprocess
 
 from secret_rotator.schema import Consumer
 
+from secret_rotator._config import is_never_ssh as _is_never_ssh
+
 log = logging.getLogger("secret_rotator.consumers.docker_mailserver_account")
-
-# Inline copy of the dreamfyre safety guard (mirrors ssh_json_field /
-# sqlite_field — independent so MR ordering vs audit_consumers doesn't
-# matter).
-_NEVER_SSH_HOSTS = frozenset({
-    "192.168.0.240", "dreamfyre",
-    "d8vee@192.168.0.240", "d8vee@dreamfyre",
-})
-
-
-def _is_never_ssh(host: str) -> bool:
-    h = (host or "").strip()
-    if not h:
-        return False
-    if h in _NEVER_SSH_HOSTS:
-        return True
-    return "@" in h and h.split("@", 1)[1] in _NEVER_SSH_HOSTS
 
 
 def _ssh_argv(host: str, ssh_key: str | None) -> list[str]:
@@ -48,7 +33,7 @@ class DockerMailserverAccountConsumer:
             raise ValueError("docker_mailserver_account refuses empty value")
         if _is_never_ssh(consumer.host):
             raise ValueError(
-                f"docker_mailserver_account refuses to SSH dreamfyre/.240 ({consumer.host})"
+                f"docker_mailserver_account refuses to SSH never_ssh host ({consumer.host})"
             )
         target = f"docker-mailserver:{consumer.host}:{consumer.docker_container}:{consumer.mailbox}"
         if dry_run:
