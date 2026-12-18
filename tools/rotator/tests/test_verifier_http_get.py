@@ -139,3 +139,38 @@ def test_get_request_without_body_passes_content_none():
     assert kwargs["content"] is None
     args, _ = m.call_args
     assert args[0] == "GET"
+
+
+def test_check_403_falls_back_to_ipv4_and_succeeds():
+    v = Verify(
+        kind="http_get",
+        url="https://registry.npmjs.org/-/whoami",
+        headers={"Authorization": "Bearer {{ secret_value }}"},
+        expect_code=200,
+    )
+    with (
+        patch("secret_rotator.verifiers.http_get.httpx.request", return_value=MagicMock(status_code=403)),
+        patch("secret_rotator.verifiers.http_get._request_ipv4", return_value=MagicMock(status_code=200)) as m4,
+    ):
+        s, err = HttpGetVerifier().check(v, new_value="npm_test")
+    assert s == "ok"
+    assert err is None
+    assert m4.call_count == 1
+
+
+def test_check_401_does_not_trigger_ipv4_fallback():
+    v = Verify(
+        kind="http_get",
+        url="https://registry.npmjs.org/-/whoami",
+        headers={"Authorization": "Bearer {{ secret_value }}"},
+        expect_code=200,
+    )
+    with (
+        patch("secret_rotator.verifiers.http_get.httpx.request", return_value=MagicMock(status_code=401)),
+        patch("secret_rotator.verifiers.http_get._request_ipv4") as m4,
+        patch("secret_rotator.verifiers.http_get.time.sleep"),
+    ):
+        s, err = HttpGetVerifier().check(v, new_value="npm_bad")
+    assert s == "fail"
+    assert "got 401" in err
+    assert m4.call_count == 0
