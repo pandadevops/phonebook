@@ -70,11 +70,24 @@ def run_rbw_form(vault_item: str, cmd: list[str], prefer_stdin: bool,
     if env_var is None:
         raise ValueError("env-var form requires env_var name")
     env[env_var] = value
-    return subprocess.call(cmd, env=env)
+    proc = subprocess.Popen(cmd, env=env, **_spawn_kwargs())
+    _communicate(proc, None, timeout)
+    return proc.returncode
 
 
 def run_sops_form(sops_path: str, sops_key: str, cmd: list[str],
-                  timeout: float | None = None) -> int:
+                  env_var: str | None = None, timeout: float | None = None) -> int:
+    if env_var is not None:
+        src = subprocess.run(
+            ["sops", "--extract", f'["{sops_key}"]', "--decrypt", sops_path],
+            capture_output=True, text=True, timeout=timeout,
+        )
+        if src.returncode != 0:
+            return src.returncode
+        env = {**os.environ, env_var: src.stdout.rstrip("\n")}
+        proc = subprocess.Popen(cmd, env=env, **_spawn_kwargs())
+        _communicate(proc, None, timeout)
+        return proc.returncode
     src = subprocess.Popen(["sops", "--extract", f'["{sops_key}"]', "--decrypt", sops_path],
                            stdout=subprocess.PIPE, **_spawn_kwargs())
     proc = subprocess.Popen(cmd, stdin=src.stdout, **_spawn_kwargs())
