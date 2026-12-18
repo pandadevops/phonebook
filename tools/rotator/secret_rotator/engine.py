@@ -514,8 +514,11 @@ class RotationEngine:
         results: list[VerifyResult] = []
         for c in secret.consumers:
             verifier = get_verifier(c.verify.kind if c.verify else None)
+            verify_cfg = c.verify
+            if verify_cfg is not None and verify_cfg.token_ref is None and c.token_ref is not None:
+                verify_cfg = verify_cfg.model_copy(update={"token_ref": c.token_ref})
             try:
-                status, err = verifier.check(c.verify, new_value=new_value)
+                status, err = verifier.check(verify_cfg, new_value=new_value)
                 results.append(VerifyResult(
                     kind=c.verify.kind if c.verify else "noop",
                     status=status,
