@@ -122,8 +122,15 @@ def capture_secret(name: str, *, terminal: bool = False) -> int:
     return 0
 
 
-def verify_secrets(manifest: Manifest, name: str | None = None) -> list[dict]:
+def verify_secrets(
+    manifest: Manifest,
+    name: str | None = None,
+    *,
+    repo_root: Path | None = None,
+) -> list[dict]:
     """Run read-only verifiers for `name` (or all secrets with non-noop verifiers)."""
+    from secret_rotator.consumers import get_consumer
+
     targets: list[Secret]
     if name:
         sec = manifest.by_name(name)
@@ -138,8 +145,18 @@ def verify_secrets(manifest: Manifest, name: str | None = None) -> list[dict]:
         for c in s.consumers:
             if not c.verify or c.verify.kind == "noop":
                 continue
+            current_val: str | None = None
+            try:
+                cons = get_consumer(c.kind)
+                if hasattr(cons, "read_current"):
+                    try:
+                        current_val = cons.read_current(c, repo_root=repo_root)
+                    except TypeError:
+                        current_val = cons.read_current(c)
+            except Exception:
+                current_val = None
             verifier = get_verifier(c.verify.kind)
-            status, err = verifier.check(c.verify, new_value=None)
+            status, err = verifier.check(c.verify, new_value=current_val)
             results.append({
                 "secret": s.name,
                 "consumer": c.kind,

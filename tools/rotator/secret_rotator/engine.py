@@ -227,12 +227,13 @@ class RotationEngine:
         save_state(self.state_dir, state)
 
     def _finalize_post_step_done(self, secret: "Secret") -> None:
-        """Sequence: update_manifest → regen_phonebook → commit_credential_docs.
+        """Sequence: update_manifest → stamp_ledger → regen_phonebook → commit_credential_docs.
 
         regen failure does NOT downgrade rotation state — log + proceed to commit
         (commit list omits PHONEBOOK.md on regen fail; helper startup mtime guard
         + CI drift-check catch the stale file at next interaction)."""
         self._update_manifest(secret)
+        self._stamp_generation_ledger(secret)
         try:
             _regen_phonebook_safe(self.manifest_path, self.repo_root)
         except Exception as e:  # noqa: BLE001
@@ -319,7 +320,10 @@ class RotationEngine:
                     continue
                 if not hasattr(consumer, "read_current"):
                     continue
-                current = consumer.read_current(c)
+                try:
+                    current = consumer.read_current(c, repo_root=self.repo_root)
+                except TypeError:
+                    current = consumer.read_current(c)
                 if not current:
                     continue
                 state.protect_values([current])
@@ -549,6 +553,41 @@ class RotationEngine:
             yaml.safe_dump(raw, sort_keys=False, default_flow_style=False)
         )
 
+    def _stamp_generation_ledger(self, secret: Secret) -> Path | None:
+        """Record value-free generation metadata in .rotator/ledger/<name>.json."""
+        if getattr(self, "dry_run", False):
+            return None
+        secret_name = getattr(secret, "name", None)
+        if not isinstance(secret_name, str) or not secret_name:
+            return None
+        try:
+            import os
+            from secret_rotator.interconnects import GenerationRecord
+            from secret_rotator.interconnects.sops import SopsInterconnect
+
+            host_slug = (
+                os.environ.get("PHONEBOOK_LOCAL_HOST")
+                or os.uname().nodename.split(".")[0].lower()
+            )
+            store = SopsInterconnect(self.repo_root)
+            cur = store.read_meta(secret_name)
+            prev_gen = cur.generation if cur else 0
+            next_gen = prev_gen + 1
+            acks = dict(cur.host_acks) if cur else {}
+            acks[host_slug] = next_gen
+            rec = GenerationRecord(
+                secret_name=secret_name,
+                generation=next_gen,
+                lease_owner=host_slug,
+                rotated_at=utc_now_iso(),
+                host_acks=acks,
+            )
+            store.cas_update(secret_name, prev_gen, rec)
+            return store._record_path(secret_name)
+        except Exception as e:  # noqa: BLE001 — metadata ledger must never fail a done rotation
+            log.warning("generation ledger stamp skipped (%s)", e.__class__.__name__)
+            return None
+
     def _commit_credential_docs(self, secret: Secret) -> None:
         """Collect the rotation's credential-doc paths and hand them to the
         new-branch+MR commit flow. NEVER raises — wraps gitflow defensively
@@ -560,6 +599,12 @@ class RotationEngine:
             if c.kind == "rotation_log" and c.log_file:
                 lf = Path(c.log_file)
                 paths.append(lf if lf.is_absolute() else self.repo_root / lf)
+            elif c.kind == "sops" and c.sops_path:
+                sp = Path(c.sops_path)
+                paths.append(sp if sp.is_absolute() else self.repo_root / sp)
+        ledger_path = self.repo_root / ".rotator" / "ledger" / f"{secret.name.replace('/', '_')}.json"
+        if ledger_path.exists():
+            paths.append(ledger_path)
         # PAN-762 Slice C.2 — include regenerated PHONEBOOK.md when present.
         phonebook_path = self.repo_root / "docs" / "security" / "PHONEBOOK.md"
         if phonebook_path.exists():

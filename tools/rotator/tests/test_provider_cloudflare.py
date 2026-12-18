@@ -176,3 +176,67 @@ def test_account_token_revoke_uses_account_endpoint(provider, cf_admin_env):
         provider.revoke_old(p, "token-id")
     req = urlopen.call_args.args[0]
     assert req.full_url == f"{CF_API_BASE}/accounts/{'a' * 32}/tokens/token-id"
+
+
+def test_user_admin_token_falls_back_to_user_endpoint_on_account_403(provider, cf_admin_env):
+    import urllib.error
+
+    p = Provider(kind="saas-cloudflare", key_name="canary", cf_account_id="a" * 32)
+    err_403 = urllib.error.HTTPError(
+        url=f"{CF_API_BASE}/accounts/{'a' * 32}/tokens",
+        code=403,
+        msg="Forbidden",
+        hdrs={},
+        fp=io.BytesIO(b'{"success":false,"errors":[{"code":9109,"message":"Unauthorized"}]}'),
+    )
+    ok_resp = _mock_response({"success": True, "result": {"id": "usr-id", "value": "usr-val"}})
+    with mock.patch("urllib.request.urlopen", side_effect=[err_403, ok_resp]) as urlopen:
+        val, kid = provider.create_new_value(p)
+    assert (val, kid) == ("usr-val", "usr-id")
+    assert urlopen.call_count == 2
+    assert urlopen.call_args_list[0].args[0].full_url == f"{CF_API_BASE}/accounts/{'a' * 32}/tokens"
+    assert urlopen.call_args_list[1].args[0].full_url == f"{CF_API_BASE}/user/tokens"
+
+
+def test_cfat_admin_token_does_not_fallback_on_account_403(provider, monkeypatch):
+    import urllib.error
+
+    monkeypatch.setenv("CLOUDFLARE_ADMIN_KEY", "cfat_account_admin_key")
+    p = Provider(kind="saas-cloudflare", key_name="canary", cf_account_id="a" * 32)
+    err_403 = urllib.error.HTTPError(
+        url=f"{CF_API_BASE}/accounts/{'a' * 32}/tokens",
+        code=403,
+        msg="Forbidden",
+        hdrs={},
+        fp=io.BytesIO(b'{"success":false,"errors":[{"code":9109,"message":"Unauthorized"}]}'),
+    )
+    with mock.patch("urllib.request.urlopen", side_effect=err_403) as urlopen:
+        with pytest.raises(RuntimeError, match="403"):
+            provider.create_new_value(p)
+    assert urlopen.call_count == 1
+
+
+def test_user_admin_token_revoke_falls_back_to_user_endpoint_on_account_403(provider, cf_admin_env):
+    import urllib.error
+
+    p = Provider(kind="saas-cloudflare", key_name="canary", cf_account_id="a" * 32)
+    err_403 = urllib.error.HTTPError(
+        url=f"{CF_API_BASE}/accounts/{'a' * 32}/tokens/old-id",
+        code=403,
+        msg="Forbidden",
+        hdrs={},
+        fp=io.BytesIO(b'{"success":false,"errors":[{"code":9109,"message":"Unauthorized"}]}'),
+    )
+    ok_resp = _mock_response({"success": True})
+    with mock.patch("urllib.request.urlopen", side_effect=[err_403, ok_resp]) as urlopen:
+        provider.revoke_old(p, "old-id")
+    assert urlopen.call_count == 2
+    assert urlopen.call_args_list[1].args[0].full_url == f"{CF_API_BASE}/user/tokens/old-id"
+
+
+def test_user_token_identity_probe_without_account_id(provider):
+    p = Provider(kind="saas-cloudflare", key_name="canary")
+    resp = {"success": True, "result": {"id": "user-tok-id", "status": "active"}}
+    with mock.patch("urllib.request.urlopen", return_value=_mock_response(resp)) as urlopen:
+        assert provider.identity_probe(p, "user-token-val") == "user-tok-id"
+    assert urlopen.call_args.args[0].full_url == f"{CF_API_BASE}/user/tokens/verify"

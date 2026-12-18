@@ -42,7 +42,7 @@ def test_module_versions_match_pyproject():
 
     data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     expected = data["project"]["version"]
-    assert expected == "0.2.0"
+    assert expected == "0.2.1"
     assert leakguard.__version__ == expected
     assert phonebook.__version__ == expected
     assert secret_rotator.__version__ == expected

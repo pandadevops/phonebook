@@ -1,6 +1,6 @@
 [project]
 name = "leakguard"
-version = "0.2.0"
+version = "0.2.1"
 description = "Zero-dependency credential-shape detection and output redaction."
 requires-python = ">=3.11"
 license = "Apache-2.0"

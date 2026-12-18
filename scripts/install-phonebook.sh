@@ -166,6 +166,10 @@ if [ "$TOOLS_SRC" != "env" ] && [ ! -f "$TOOLS/phonebook/cli.py" ]; then
     echo "[phonebook] resolved tools are source-stripped; falling back to $PB_FALLBACK_TOOLS" >&2
   fi
 fi
+if [ ! -f "$TOOLS/phonebook/cli.py" ]; then
+  echo "No module named phonebook.cli (missing $TOOLS/phonebook/cli.py)" >&2
+  exit 1
+fi
 
 # Pin to a python that supports PEP 604 + datetime.UTC + f-string backslash
 # (Apple /usr/bin/python3 = 3.9, which is missing all three).

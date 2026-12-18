@@ -6,13 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
-## [Unreleased] — v0.2.0 Roadmap
+## [0.2.1] — 2026-12-17
 
-### Planned
-- Unified root `pyproject.toml` packaging for single-command `uv tool install` / `pipx` distribution alongside `skills/` root layout for `npx skills add`.
-- Decoupled portable manifest schema (`Location.host` hostname slugs, manifest-configured `host_aliases`, `PHONEBOOK_LOCAL_HOST`) with **Vaultwarden (`rbw`) + SOPS (`age`)** as built-in defaults and entry-point plugin hooks for external secret/state backends.
+### Fixed
+- **`CloudflareProvider` (`saas-cloudflare`):** Fall back to User API Tokens endpoints (`/user/tokens`) when `provider.cf_account_id` is configured alongside a non-`cfat_` User-owned admin token (`User:User Tokens:Edit`) that receives HTTP 401/403 from `/accounts/:id/tokens`; probe `/user/tokens/verify` in `identity_probe` when `cf_account_id` is unset so superseded user tokens are captured and revoked; wire `rollback_new`.
+- **`RotationEngine`:** Stamp value-free generation metadata into `.rotator/ledger/<name>.json` on completed rotations and include `.rotator/ledger/<name>.json` plus `sops` consumer ciphertext files in `auto/rotator-*` credential-doc branch commits for multi-host `phonebook reconcile`.
+- **`scripts/install-phonebook.sh`:** Fail closed in the PAN-1090 resolver shim when the resolved `TOOLS` directory lacks `phonebook/cli.py`.
+
+---
+
+## [0.2.0] — 2026-12-17
+
+### Added & Changed
+- Unified root `pyproject.toml` (`phonebook-sec`) packaging for single-command `uv tool install` / `pipx` distribution alongside `skills/` root layout for `npx skills add`.
+- Decoupled portable manifest schema (`Location.host` `HostSlug`, manifest-configured `host_aliases`, `PHONEBOOK_LOCAL_HOST`) with **Vaultwarden (`rbw`) + SOPS (`age`)** as built-in defaults and entry-point plugin hooks (`phonebook.backends`, `phonebook.interconnects`).
 - Structured `--json` output across read/planning CLI verbs and universal stdin hook normalizer (`phonebook hook pre-tool` / `post-tool`) + `phonebook integrate` for Antigravity, Claude Code, Codex, and OpenCode.
-- Native multi-host Vault-generation pull reconciler (`phonebook reconcile`), standalone `secret-rotate verify`, `secret-rotate capture`, and CLI-managed OS daemon installer (`secret-rotate service install` for `launchd` / `systemd --user` / WSL2).
+- Native multi-host Vault-generation pull reconciler (`phonebook reconcile`), standalone `secret-rotate verify`, `secret-rotate capture`, `secret-rotate plan-due --for-host`, `secret-rotate runner tick`, `secret-rotate watchdog`, and CLI-managed OS daemon installer (`secret-rotate service install` for `launchd` / `systemd --user` / WSL2).
 
 ### Added (Documentation & Governance)
 - Rewrote root [`README.md`](README.md), [`tools/phonebook/README.md`](tools/phonebook/README.md), and [`tools/rotator/README.md`](tools/rotator/README.md) to match shipped capabilities and remove internal operator couplings.
