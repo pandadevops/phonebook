@@ -9,6 +9,7 @@ fixtures are demo names; the shim and CLI under test never touch values."""
 import os
 import shutil
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -99,6 +100,7 @@ def _run_shim(shim: Path, home: Path, cwd: Path, *args: str,
               extra_env: dict | None = None) -> subprocess.CompletedProcess:
     env = os.environ.copy()
     env["HOME"] = str(home)
+    env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
     env.pop("PYTHONPATH", None)  # the shim builds its own PYTHONPATH — test that, not ours
     env["XDG_DATA_HOME"] = str(shim.parent.parent / "xdg-data")  # hermetic venv discovery
     for var in ("PHONEBOOK_MANIFEST", "PHONEBOOK_DOC", "PHONEBOOK_TOOLS",

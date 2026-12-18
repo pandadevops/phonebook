@@ -54,9 +54,6 @@ class SopsConsumer:
         if not consumer.sops_path or not consumer.sops_field:
             raise ValueError("sops consumer requires sops_path + sops_field")
 
-        if shutil.which("sops") is None:
-            raise RuntimeError("sops binary not on PATH")
-
         root = repo_root or Path.cwd()
         target = (root / consumer.sops_path).resolve()
         if not target.exists():
@@ -68,12 +65,15 @@ class SopsConsumer:
             return "skipped", target_label
 
         set_arg = f'["{consumer.sops_field}"] {json.dumps(new_value)}'
-        result = subprocess.run(
-            ["sops", "--set", set_arg, str(target)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                ["sops", "--set", set_arg, str(target)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except FileNotFoundError as exc:
+            raise RuntimeError("sops binary not on PATH") from exc
         if result.returncode != 0:
             raise RuntimeError(
                 f"sops --set failed (rc={result.returncode}): {result.stderr.strip()}"
