@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """leakguard — credential-material detection and redaction. The bottom layer.
 
 Nothing here imports phonebook or rotator. This package is what the other two
@@ -12,4 +13,4 @@ depend on, and what other repos vendor:
     the placeholder-awareness rule that is load-bearing in every regex.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

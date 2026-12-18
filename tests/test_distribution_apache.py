@@ -35,6 +35,19 @@ def test_root_pyproject_declares_apache_and_entrypoints():
     assert set(eps["phonebook.interconnects"].keys()) >= {"local", "vaultwarden", "sops"}
 
 
+def test_module_versions_match_pyproject():
+    import leakguard
+    import phonebook
+    import secret_rotator
+
+    data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    expected = data["project"]["version"]
+    assert expected == "0.2.0"
+    assert leakguard.__version__ == expected
+    assert phonebook.__version__ == expected
+    assert secret_rotator.__version__ == expected
+
+
 def test_root_skills_match_module_skills():
     for name, rel in (
         ("phonebook", "tools/phonebook/skills/phonebook/SKILL.md"),

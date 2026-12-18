@@ -574,7 +574,9 @@ def _toolchain_report(tools_hint: str | None) -> list[str]:
     import sys
     lines: list[str] = []
     data_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    venv_py = Path(data_home) / "phonebook" / "venv" / "bin" / "python"
+    uv_py = Path(data_home) / "uv" / "tools" / "phonebook-sec" / "bin" / "python"
+    legacy_py = Path(data_home) / "phonebook" / "venv" / "bin" / "python"
+    venv_py = uv_py if uv_py.exists() else legacy_py
     if venv_py.exists():
         lines.append(f"rotator venv: found ({venv_py})")
         py, env = str(venv_py), os.environ.copy()
