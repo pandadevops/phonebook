@@ -179,3 +179,75 @@ def test_plan_due_for_host_engine_if_due_and_watchdog(tmp_path: Path):
     assert wd["ok"] is True
     assert wd["heartbeat_ok"] is True
     assert service_manage("status")["platform"] in {"launchd", "systemd-user"}
+
+
+def test_runner_reconcile_only_vault_render_and_service_path(tmp_path: Path, monkeypatch):
+    import os
+    from secret_rotator.interconnects import GenerationRecord
+    from secret_rotator.interconnects.local import LocalSqliteInterconnect
+    from secret_rotator.interconnects.sops import SopsInterconnect
+    from secret_rotator.runner import _cleanup_vault_env, _render_vault_env, runner_tick
+
+    # 1) runner_tick reconcile_only mode updates local SQLite ack without mutating git
+    mpath = tmp_path / "secrets-manifest.yaml"
+    mpath.write_text(
+        "schema_version: 2\n"
+        "secrets:\n"
+        "  - name: demo-s\n"
+        "    provider: {kind: local}\n"
+        "    locations: [{host: pi5, format: sops, role: source_of_truth, path: a.yaml, key: k}]\n"
+        "    consumers: [{kind: rotation_log, log_file: rotation-events.md}]\n"
+    )
+    SopsInterconnect(tmp_path).cas_update(
+        "demo-s", 0, GenerationRecord(secret_name="demo-s", generation=3, host_acks={"pi5": 3})
+    )
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
+    hb = tmp_path / "mac.heartbeat"
+    cfg = tmp_path / "runner.toml"
+    cfg.write_text(
+        f'host = "mac"\ncanonical_host = "pi5"\nreconcile_only = true\n'
+        f'manifest = "{mpath}"\nheartbeat_path = "{hb}"\n'
+    )
+    res = runner_tick(None, config_path=cfg)
+    assert res["ok"] is True
+    assert res["mode"] == "reconcile_only"
+    assert res["synced"] == 1
+    assert hb.is_file()
+    local_rec = LocalSqliteInterconnect().read_meta("demo-s")
+    assert local_rec is not None and local_rec.host_acks["mac"] == 3
+
+    # 2) _render_vault_env writes 0600 temp file and _cleanup_vault_env removes it
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "rt"))
+    monkeypatch.setattr(
+        "secret_rotator.runner.subprocess.run",
+        lambda *a, **kw: MagicMock(returncode=0, stdout="rendered-secret-payload\n"),
+    )
+    files, prev = _render_vault_env({"TEST_RENDERED_PATH": "demo-item"})
+    assert len(files) == 1 and files[0].is_file()
+    assert (files[0].stat().st_mode & 0o777) == 0o600
+    assert os.environ["TEST_RENDERED_PATH"] == str(files[0])
+    _cleanup_vault_env(files, prev)
+    assert not files[0].exists()
+    assert "TEST_RENDERED_PATH" not in os.environ
+
+    # 3) service_manage emits ~/.local/bin in PATH for both Linux systemd and macOS launchd
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setattr("secret_rotator.runner.Path.home", classmethod(lambda cls: fake_home))
+    monkeypatch.setattr("secret_rotator.runner.platform.system", lambda: "Linux")
+    inst = service_manage("install", config_path=cfg, manifest_path=mpath, calendar_hour=9, calendar_minute=30, activate=False)
+    assert inst["platform"] == "systemd-user"
+    svc_text = (fake_home / ".config/systemd/user/phonebook-rotator.service").read_text()
+    assert f"{fake_home / '.local/bin'}" in svc_text
+    assert "OnCalendar=*-*-* 09:30:00" in (fake_home / ".config/systemd/user/phonebook-rotator.timer").read_text()
+    assert "OnCalendar=*-*-* 11:00:00" in (fake_home / ".config/systemd/user/phonebook-rotator-watchdog.timer").read_text()
+
+    monkeypatch.setattr("secret_rotator.runner.platform.system", lambda: "Darwin")
+    inst_mac = service_manage("install", config_path=cfg, manifest_path=mpath, activate=False)
+    assert inst_mac["platform"] == "launchd"
+    plist_text = Path(inst_mac["unit_path"]).read_text()
+    assert f"{fake_home / '.local/bin'}" in plist_text
+
+    # 4) NOTICE contains no private gitlab.pandaops.dev URL
+    notice = (Path(__file__).resolve().parents[1] / "NOTICE").read_text()
+    assert "gitlab.pandaops.dev" not in notice

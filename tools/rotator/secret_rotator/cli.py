@@ -1416,7 +1416,7 @@ def cmd_runner_tick(
     from leakguard.redact import redact
     from secret_rotator.runner import runner_tick
 
-    res = runner_tick(_resolve_manifest(manifest), config_path=config, for_host=for_host, dry_run=dry_run)
+    res = runner_tick(manifest, config_path=config, for_host=for_host, dry_run=dry_run)
     print(redact(json.dumps(res, indent=2)))
     if not res.get("ok", False):
         raise typer.Exit(1)
@@ -1433,7 +1433,7 @@ def cmd_watchdog(
     from leakguard.redact import redact
     from secret_rotator.runner import watchdog_check
 
-    res = watchdog_check(_resolve_manifest(manifest), config_path=config, max_heartbeat_hours=max_heartbeat_hours)
+    res = watchdog_check(manifest, config_path=config, max_heartbeat_hours=max_heartbeat_hours)
     print(redact(json.dumps(res, indent=2)))
     if not res.get("ok", False):
         raise typer.Exit(1)
@@ -1442,13 +1442,26 @@ def cmd_watchdog(
 @service_app.command("install")
 def cmd_service_install(
     config: Optional[Path] = typer.Option(None, "--config", help="Path to runner.toml"),
+    manifest: Optional[Path] = typer.Option(None, "--manifest", help="Path to secrets-manifest.yaml"),
     interval_sec: int = typer.Option(3600, "--interval-sec"),
+    calendar_hour: Optional[int] = typer.Option(None, "--calendar-hour", help="Daily hour (0-23) instead of interval"),
+    calendar_minute: int = typer.Option(0, "--calendar-minute", help="Daily minute (0-59)"),
+    activate: bool = typer.Option(True, "--activate/--no-activate", help="Enable and start service immediately"),
 ):
     """Install native launchd (macOS) or systemd --user (Linux/WSL2) timer."""
     import json
     from secret_rotator.runner import service_manage
 
-    print(json.dumps(service_manage("install", config_path=config, interval_sec=interval_sec), indent=2))
+    res = service_manage(
+        "install",
+        config_path=config,
+        manifest_path=manifest,
+        interval_sec=interval_sec,
+        calendar_hour=calendar_hour,
+        calendar_minute=calendar_minute,
+        activate=activate,
+    )
+    print(json.dumps(res, indent=2))
 
 
 @service_app.command("status")
@@ -1461,12 +1474,14 @@ def cmd_service_status():
 
 
 @service_app.command("uninstall")
-def cmd_service_uninstall():
+def cmd_service_uninstall(
+    activate: bool = typer.Option(True, "--activate/--no-activate", help="Disable running service before removing unit"),
+):
     """Remove native OS service unit."""
     import json
     from secret_rotator.runner import service_manage
 
-    print(json.dumps(service_manage("uninstall"), indent=2))
+    print(json.dumps(service_manage("uninstall", activate=activate), indent=2))
 
 
 if __name__ == "__main__":
