@@ -1,6 +1,10 @@
 stages:
   - test
 
+default:
+  tags:
+    - vm2-arm64-mirror
+
 variables:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
