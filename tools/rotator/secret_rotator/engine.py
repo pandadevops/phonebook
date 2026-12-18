@@ -320,7 +320,10 @@ class RotationEngine:
                     continue
                 if not hasattr(consumer, "read_current"):
                     continue
-                current = consumer.read_current(c)
+                try:
+                    current = consumer.read_current(c, repo_root=self.repo_root)
+                except TypeError:
+                    current = consumer.read_current(c)
                 if not current:
                     continue
                 state.protect_values([current])
@@ -575,8 +578,8 @@ class RotationEngine:
             rec = GenerationRecord(
                 secret_name=secret_name,
                 generation=next_gen,
+                lease_owner=host_slug,
                 rotated_at=utc_now_iso(),
-                rotated_by_host=host_slug,
                 host_acks=acks,
             )
             store.cas_update(secret_name, prev_gen, rec)

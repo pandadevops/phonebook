@@ -1387,9 +1387,10 @@ def cmd_verify(
     from leakguard.redact import redact
     from secret_rotator.runner import verify_secrets
 
-    m = load_manifest(_resolve_manifest(manifest))
+    manifest_path = _resolve_manifest(manifest)
+    m = load_manifest(manifest_path)
     try:
-        results = verify_secrets(m, name=name)
+        results = verify_secrets(m, name=name, repo_root=manifest_path.parent)
     except KeyError:
         console.print(f"[red]Not found:[/red] {name}")
         raise typer.Exit(1)

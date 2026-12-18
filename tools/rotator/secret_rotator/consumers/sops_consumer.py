@@ -14,10 +14,36 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import yaml
+
 from secret_rotator.schema import Consumer
 
 
 class SopsConsumer:
+    def read_current(
+        self,
+        consumer: Consumer,
+        repo_root: Path | None = None,
+    ) -> str | None:
+        if not consumer.sops_path or not consumer.sops_field:
+            return None
+        if shutil.which("sops") is None:
+            return None
+        root = repo_root or Path.cwd()
+        target = (root / consumer.sops_path).resolve()
+        if not target.exists():
+            return None
+        res = subprocess.run(
+            ["sops", "-d", str(target)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            return None
+        data = yaml.safe_load(res.stdout) or {}
+        val = data.get(consumer.sops_field)
+        return str(val) if val is not None else None
     def apply(
         self,
         consumer: Consumer,
