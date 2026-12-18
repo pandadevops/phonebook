@@ -54,7 +54,7 @@ ConsumerKind = Literal[
     "cf_worker_secret",  # PUT a CF Worker secret binding via API (PAN-1016). MUST be ordered AFTER vw_entry (vault-before-push).
     "gitlab_webhook",    # PUT GitLab project webhook token via API (PAN-1090, subsumes services/herb-court/reconcile.py).
     "vault_kv",          # PUT/PATCH a field in a HashiCorp Vault KV-v2 secret via HTTP API (PAN-1106).
-    "ssh_json_field",    # set one top-level key in a remote JSON cache file over SSH+stdin (PAN-1113). Original use case (artemis tg-skill-router HTTP-receiver secrets.json) decommissioned 2026-06-25; consumer kept generic.
+    "ssh_json_field",    # set one top-level key in a remote JSON cache file over SSH+stdin.
     "ssh_docker_login",  # atomically replace remote Docker registry auth over SSH+stdin, then verify with a pull.
     "docker_mailserver_account", # update existing DMS mailbox password over SSH+stdin
     "docker_mailserver_relay", # update DMS Postfix SASL relay mapping over SSH+stdin
@@ -113,7 +113,7 @@ class Verify(BaseModel):
     expected_user: Optional[str] = None        # gitlab-pat-verify identity binding
     cf_account_id: Optional[str] = None       # cf-token-verify account-token endpoint
     # omada_login (PAN-901) — log in as this user with the new value to confirm rotation.
-    omada_base_url: Optional[str] = None       # e.g. https://192.168.0.241:8043
+    omada_base_url: Optional[str] = None       # e.g. https://192.0.2.10:8043
     omada_target_user: Optional[str] = None    # username whose new password we verify
     # gitlab-var-drift (PAN-1147) — compare the stored GitLab var value against
     # the rbw SoT when running standalone (drift-check CLI, new_value=None).
@@ -173,7 +173,7 @@ class Consumer(BaseModel):
     # the admin PAT vault reference (same pattern as gitlab-ci-var consumer).
     gitlab_webhook_id: Optional[int] = None              # GitLab webhook id (int)
     gitlab_webhook_project_path: Optional[str] = None    # e.g. pandadevops/claude-config (url-encoded by consumer)
-    gitlab_webhook_base_url: Optional[str] = None        # defaults to https://gitlab.pandaops.dev
+    gitlab_webhook_base_url: Optional[str] = None        # defaults to configured gitlab_base_url
     # keychain
     keychain_service: Optional[str] = None
     keychain_account: Optional[str] = None
@@ -183,7 +183,7 @@ class Consumer(BaseModel):
     # via Portainer API + restart, for hosts where SSH is intentionally blocked
     # (Synology .240). Distinct from saas-portainer PROVIDER fields (admin pw +
     # username) — these are consumer-level for the X-API-Key + endpoint targeting.
-    portainer_base_url: Optional[str] = None         # e.g. https://192.168.0.240:9000
+    portainer_base_url: Optional[str] = None         # e.g. https://192.0.2.10:9000
     portainer_endpoint_id: Optional[int] = None      # Portainer endpoint (environment) id
     portainer_container_name: Optional[str] = None   # container name (resolved → container id)
     portainer_api_key_ref: Optional[str] = None      # vw://item — X-API-Key, NOT admin pwd
@@ -215,7 +215,7 @@ class Consumer(BaseModel):
     # MUST be ordered AFTER a vw_entry consumer (vault-before-push): the new value
     # is durably in vault before Omada is mutated, so a push failure is a recoverable
     # vault-new/Omada-old mismatch (account still works with old pw), never a lockout.
-    omada_base_url: Optional[str] = None      # e.g. https://192.168.0.241:8043
+    omada_base_url: Optional[str] = None      # e.g. https://192.0.2.10:8043
     omada_target_user: Optional[str] = None   # username whose password to rotate (e.g. omada-svc-readonly)
     omada_admin_key_ref: Optional[str] = None # vw://<item> of the API auth account (e.g. vw://omada-svc-admin)
     # sqlite_field (PAN-845) — UPDATE a JSON path inside a column of a SQLite row.
@@ -235,7 +235,7 @@ class Consumer(BaseModel):
     # Match key for in-place replace: (credential_scheme, credential_username, credential_url_host).
     # Reuses host + ssh_key + restart from ssh_env consumer block above.
     credential_path: Optional[str] = None        # remote path, e.g. /home/ubuntu/.git-credentials
-    credential_url_host: Optional[str] = None    # e.g. gitlab.pandaops.dev
+    credential_url_host: Optional[str] = None    # e.g. gitlab.example.com
     credential_username: Optional[str] = None    # e.g. gitlab+deploy-token-4
     # cf_worker_secret (PAN-1016) — PUT a CF Worker secret binding. Closes the
     # wa-forward-secret gap where the panda-cron-triggers Worker copy went stale
@@ -334,7 +334,7 @@ class Provider(BaseModel):
     # saas-anthropic-managed — separate VW item holding the persistent Admin API key used for revoke calls (admin_key_ref points at the per-rotation captured value).
     revoke_admin_ref: Optional[str] = None
     # saas-portainer
-    portainer_base_url: Optional[str] = None  # e.g. https://192.168.0.242:9000
+    portainer_base_url: Optional[str] = None  # e.g. https://192.0.2.20:9000
     portainer_username: Optional[str] = None  # admin username; if absent, read from vault item's username field
     portainer_tls_verify: Optional[bool] = None  # default False (homelab self-signed)
     # saas-oci — OCI IAM auth-token lifecycle + OCIR validation. admin_key_ref

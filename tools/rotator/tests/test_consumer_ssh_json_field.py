@@ -49,10 +49,11 @@ def test_empty_value_rejected(consumer):
         consumer.apply(_ok(), "")
 
 
-def test_dreamfyre_refused(consumer):
+def test_dreamfyre_refused(consumer, monkeypatch):
+    monkeypatch.setenv("PHONEBOOK_NEVER_SSH_HOSTS", "192.168.0.240,dreamfyre")
     c = _ok()
     c.host = "d8vee@192.168.0.240"
-    with pytest.raises(ValueError, match="refuses to SSH dreamfyre"):
+    with pytest.raises(ValueError, match="refuses to SSH never_ssh host"):
         consumer.apply(c, "v")
 
 

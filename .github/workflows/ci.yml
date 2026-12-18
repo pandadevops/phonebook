@@ -24,7 +24,7 @@ jobs:
             python: "3.12"
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: ${{ matrix.python }}
@@ -41,7 +41,7 @@ jobs:
     container:
       image: python:3.12-alpine
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: apk add --no-cache bash git openssh-client
       - run: |
           python -m venv /tmp/venv
@@ -53,7 +53,7 @@ jobs:
   windows-wsl2:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: Vampire/setup-wsl@v3
         with:
           distribution: Ubuntu-22.04

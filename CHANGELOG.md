@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.2.5] — 2026-12-18
+
+### Security & Public Release Hygiene
+- Refuse `phonebook use` piping secrets into stdin-reading interpreters (`python3 -`, `bash -s`, `node -`) unless `--env VAR` is passed.
+- Add IPv4 fallback on `403` in `HttpGetVerifier` for IPv4-allowlisted endpoints.
+- Move machine-local host aliases, default GitLab URL, and `never_ssh_hosts` out of source defaults into `~/.config/phonebook/config.toml` (`secret_rotator._config`) for clean public PyPI/GitHub release.
+
 ## [0.2.4] — 2026-12-18
 
 ### Fixed

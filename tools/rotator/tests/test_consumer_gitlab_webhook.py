@@ -166,12 +166,13 @@ def test_5xx_then_success_recovers():
     assert m.call_count == 2
 
 
-def test_uses_default_base_url_when_unset():
+def test_uses_default_base_url_when_unset(monkeypatch):
+    monkeypatch.delenv("PHONEBOOK_GITLAB_URL", raising=False)
     c = _consumer(gitlab_webhook_base_url=None)
     with patch("urllib.request.urlopen", return_value=_Resp({"id": 30})) as m:
         GitlabWebhookConsumer().apply(c, "newsecret")
     req = m.call_args[0][0]
-    assert req.full_url.startswith("https://gitlab.pandaops.dev/")
+    assert req.full_url.startswith("https://gitlab.com/")
 
 
 def test_custom_base_url_honored():

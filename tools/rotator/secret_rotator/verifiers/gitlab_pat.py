@@ -7,9 +7,9 @@ Manifest block:
 
     verify:
       kind: gitlab-pat-verify
-      url: https://gitlab.pandaops.dev    # base — /api/v4/... appended
+      url: https://gitlab.example.com      # base — /api/v4/... appended
       timeout_sec: 5
-      expected_user: d8vee                 # optional identity binding
+      expected_user: alice                 # optional identity binding
 """
 from __future__ import annotations
 
@@ -17,16 +17,15 @@ import json
 import urllib.error
 import urllib.request
 
+from secret_rotator._config import default_gitlab_base_url
 from secret_rotator.schema import Verify
-
-DEFAULT_BASE = "https://gitlab.pandaops.dev"
 
 
 class GitlabPatVerifier:
     def check(self, verify: Verify, new_value: str | None = None) -> tuple[str, str | None]:
         if new_value is None:
             return "fail", "gitlab-pat-verify requires new_value"
-        base = (verify.url or DEFAULT_BASE).rstrip("/")
+        base = (verify.url or default_gitlab_base_url()).rstrip("/")
         url = f"{base}/api/v4/personal_access_tokens/self"
         req = urllib.request.Request(
             url,
@@ -72,7 +71,7 @@ class GitlabRunnerVerifier:
     def check(self, verify: Verify, new_value: str | None = None) -> tuple[str, str | None]:
         if new_value is None:
             return "fail", "gitlab-runner-verify requires new_value"
-        base = (verify.url or DEFAULT_BASE).rstrip("/")
+        base = (verify.url or default_gitlab_base_url()).rstrip("/")
         url = f"{base}/api/v4/runners/verify"
         body = json.dumps({"token": new_value}).encode()
         req = urllib.request.Request(

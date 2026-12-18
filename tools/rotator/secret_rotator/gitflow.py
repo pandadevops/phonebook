@@ -246,7 +246,7 @@ def commit_credential_docs(
         committed = True
 
         # Hard invariant: feature branch only, no force. Retry transient push
-        # failures with backoff — gitlab.pandaops.dev rides the CF tunnels, so a
+        # failures with backoff — self-hosted GitLab behind tunnels/proxies can hit a
         # connector recreate (or any brief tunnel blip) makes the push 530 and
         # strand the credential-doc commit on a local-only branch. A single
         # attempt was leaving orphan auto/rotator-* branches to pile up

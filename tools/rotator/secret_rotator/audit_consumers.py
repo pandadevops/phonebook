@@ -4,10 +4,9 @@ Two checks per manifest entry:
 
 1. ssh_env liveness probe — for every ssh_env consumer, SSH to the host
    with BatchMode=yes (no prompt) and confirm `consumer.env_path` exists +
-   is readable. .240 dreamfyre is EXPLICITLY skipped (per the never-SSH-
-   dreamfyre rule documented in `docs/operations/dreamfyre-access.md`);
-   the probe reports it as `skipped:dreamfyre-portainer-only` so the
-   operator knows to verify via Portainer env 4.
+   is readable. Hosts listed in `[ssh].never_ssh_hosts` (or
+   `PHONEBOOK_NEVER_SSH_HOSTS`) are EXPLICITLY skipped; the probe reports
+   them as `skipped:never-ssh-policy` so the operator verifies via API/UI.
 
 2. Manifest vs filesystem env-var coverage — grep the repo tree for
    references to each `env_var` named in any consumer; compare against the
@@ -28,14 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
 
-# Hosts we MUST NEVER SSH (per docs/operations/dreamfyre-access.md).
-# Skip + report so the operator goes via Portainer env 4 instead.
-NEVER_SSH_HOSTS = frozenset({
-    "192.168.0.240",
-    "dreamfyre",
-    "d8vee@192.168.0.240",
-    "d8vee@dreamfyre",
-})
+from secret_rotator._config import is_never_ssh, never_ssh_hosts as _never_ssh_hosts
 
 
 @dataclass(frozen=True)
@@ -43,7 +35,7 @@ class ProbeResult:
     secret_name: str
     host: str
     env_path: str
-    status: str  # "ok" | "missing" | "unreachable" | "skipped:dreamfyre-portainer-only" | "no_ssh_binary"
+    status: str  # "ok" | "missing" | "unreachable" | "skipped:never-ssh-policy" | "no_ssh_binary"
     detail: str = ""
 
 
@@ -52,18 +44,6 @@ class CoverageFinding:
     kind: str  # "unmanaged_env_var" | "orphan_consumer"
     env_var: str
     where: str  # filesystem path with line OR manifest entry name
-
-
-def is_never_ssh(host: str) -> bool:
-    h = (host or "").strip()
-    if not h:
-        return False
-    if h in NEVER_SSH_HOSTS:
-        return True
-    # match `user@host` form
-    if "@" in h and h.split("@", 1)[1] in NEVER_SSH_HOSTS:
-        return True
-    return False
 
 
 def probe_ssh_env(
@@ -75,7 +55,7 @@ def probe_ssh_env(
     timeout_sec: int = 6,
     ssh_binary: str | None = None,
 ) -> ProbeResult:
-    """SSH to `host` (skipping dreamfyre) and verify env_path exists.
+    """SSH to `host` (skipping never_ssh_hosts) and verify env_path exists.
 
     Uses `ssh -o BatchMode=yes` so a missing key fails fast instead of
     prompting. Test injection: pass `ssh_binary` to substitute a stub.
@@ -85,8 +65,8 @@ def probe_ssh_env(
             secret_name,
             host,
             env_path,
-            "skipped:dreamfyre-portainer-only",
-            "host is in NEVER_SSH_HOSTS; verify via Portainer env 4 manually",
+            "skipped:never-ssh-policy",
+            "host is in never_ssh_hosts; verify via API/UI manually",
         )
     binary = ssh_binary or shutil.which("ssh")
     if not binary:

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [project]
 name = "phonebook-sec"
-version = "0.2.4"
+version = "0.2.5"
 description = "Value-free credential index, controlled stdin injection, redaction foundation, and supervised secret rotator."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -47,6 +47,12 @@ dev = [
 phonebook = "phonebook.cli:main"
 secret-rotate = "secret_rotator.cli:app"
 phonebook-mcp = "phonebook.mcp_server:main"
+
+[project.urls]
+Homepage = "https://github.com/pandadevops/phonebook"
+Repository = "https://github.com/pandadevops/phonebook"
+Issues = "https://github.com/pandadevops/phonebook/issues"
+Changelog = "https://github.com/pandadevops/phonebook/blob/main/CHANGELOG.md"
 
 [project.entry-points."phonebook.backends"]
 rbw = "phonebook.backends.rbw:RbwBackend"

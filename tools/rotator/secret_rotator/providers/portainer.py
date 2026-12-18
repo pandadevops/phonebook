@@ -9,7 +9,7 @@ Lifecycle:
 Schema fields:
   admin_key_ref         vw://item — vault entry holding admin password (password field)
   key_name              human-readable description (used as Portainer token label prefix)
-  portainer_base_url    e.g. https://192.168.0.242:9000
+  portainer_base_url    e.g. https://192.0.2.10:9000
   portainer_username    admin username (default reads from vault entry's username field if absent)
   portainer_tls_verify  bool, default False (homelab self-signed)
 """
@@ -130,7 +130,7 @@ class PortainerProvider:
         if not base:
             raise RuntimeError(
                 "saas-portainer requires portainer_base_url on provider "
-                "(e.g. https://192.168.0.242:9000)"
+                "(e.g. https://192.0.2.10:9000)"
             )
         tls_verify = bool(getattr(provider, "portainer_tls_verify", False))
         user = _resolve_admin_username(provider)

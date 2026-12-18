@@ -19,7 +19,7 @@ Schema fields (added to Consumer in schema.py):
   consumer.token_ref                    vw://<vault-item> | env://VAR — admin PAT
   consumer.gitlab_webhook_id            int — webhook id
   consumer.gitlab_webhook_project_path  str — e.g. pandadevops/claude-config
-  consumer.gitlab_webhook_base_url      str — defaults to https://gitlab.pandaops.dev
+  consumer.gitlab_webhook_base_url      str — defaults to configured gitlab_base_url
 
 Failure modes (all fail-CLOSED per PAN-1090 spec):
   - 404 webhook missing → fail (no auto-create; operator reconciles first)
@@ -39,11 +39,12 @@ import urllib.parse
 import urllib.request
 from typing import Optional, Tuple
 
+from secret_rotator._config import default_gitlab_base_url, default_gitlab_host
 from secret_rotator.schema import Consumer
 
 log = logging.getLogger(__name__)
 
-DEFAULT_BASE_URL = "https://gitlab.pandaops.dev"
+DEFAULT_BASE_URL = default_gitlab_base_url()
 DEFAULT_UA = "secret-rotator/0.1 (+gitlab_webhook)"
 
 
@@ -68,7 +69,7 @@ def _resolve_token(token_ref: Optional[str]) -> str:
     if env:
         return env
     out = subprocess.run(
-        ["security", "find-internet-password", "-s", "gitlab.pandaops.dev", "-w"],
+        ["security", "find-internet-password", "-s", default_gitlab_host(), "-w"],
         capture_output=True, text=True, check=False,
     )
     if out.returncode == 0 and out.stdout.strip():

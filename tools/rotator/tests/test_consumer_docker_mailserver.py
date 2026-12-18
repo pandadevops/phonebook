@@ -331,21 +331,23 @@ def test_relay_refuses_username_with_unsupported_characters():
 
 
 @pytest.mark.parametrize("host", ["dreamfyre", "192.168.0.240", "d8vee@dreamfyre", "d8vee@192.168.0.240"])
-def test_account_refuses_dreamfyre_hosts(host):
+def test_account_refuses_dreamfyre_hosts(host, monkeypatch):
+    monkeypatch.setenv("PHONEBOOK_NEVER_SSH_HOSTS", "192.168.0.240,dreamfyre")
     c = Consumer(kind="docker_mailserver_account", host=host, docker_container="incoming-mail",
                  mailbox="a@example.test")
     with patch("secret_rotator.consumers.docker_mailserver_account.subprocess.run") as run:
-        with pytest.raises(ValueError, match="dreamfyre"):
+        with pytest.raises(ValueError, match="never_ssh host"):
             get_consumer(c.kind).apply(c, SECRET)
         run.assert_not_called()
 
 
 @pytest.mark.parametrize("host", ["dreamfyre", "192.168.0.240", "d8vee@dreamfyre", "d8vee@192.168.0.240"])
-def test_relay_refuses_dreamfyre_hosts(host):
+def test_relay_refuses_dreamfyre_hosts(host, monkeypatch):
+    monkeypatch.setenv("PHONEBOOK_NEVER_SSH_HOSTS", "192.168.0.240,dreamfyre")
     c = Consumer(kind="docker_mailserver_relay", host=host, docker_container="incoming-mail",
                  relay_path="/tmp/docker-mailserver/postfix-sasl-password.cf",
                  relay_domain="agency.pandaops.studio", relay_username="relay@example.test")
     with patch("secret_rotator.consumers.docker_mailserver_relay.subprocess.run") as run:
-        with pytest.raises(ValueError, match="dreamfyre"):
+        with pytest.raises(ValueError, match="never_ssh host"):
             get_consumer(c.kind).apply(c, SECRET)
         run.assert_not_called()

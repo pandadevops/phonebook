@@ -45,17 +45,19 @@ def test_missing_required_field_rejected(consumer):
         consumer.apply(c, "v")
 
 
-def test_dreamfyre_host_refused(consumer):
+def test_dreamfyre_host_refused(consumer, monkeypatch):
+    monkeypatch.setenv("PHONEBOOK_NEVER_SSH_HOSTS", "192.168.0.240,dreamfyre")
     c = _ok_kuma_consumer()
     c.host = "d8vee@192.168.0.240"
-    with pytest.raises(ValueError, match="refuses to SSH dreamfyre"):
+    with pytest.raises(ValueError, match="refuses to SSH never_ssh host"):
         consumer.apply(c, "v")
 
 
-def test_dreamfyre_hostname_alias_refused(consumer):
+def test_dreamfyre_hostname_alias_refused(consumer, monkeypatch):
+    monkeypatch.setenv("PHONEBOOK_NEVER_SSH_HOSTS", "192.168.0.240,dreamfyre")
     c = _ok_kuma_consumer()
     c.host = "dreamfyre"
-    with pytest.raises(ValueError, match="refuses to SSH dreamfyre"):
+    with pytest.raises(ValueError, match="refuses to SSH never_ssh host"):
         consumer.apply(c, "v")
 
 

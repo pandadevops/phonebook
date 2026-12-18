@@ -57,13 +57,14 @@ def redact(s: str) -> str:
 def normalize_project(cwd: str) -> str:
     """Map a session cwd to a canonical project name.
 
-    ``/Users/d8vee/agent_response-fix-ingestion-change`` -> ``agent_response``
-    ``/Users/d8vee/infra-manager-feat-phonebook``        -> ``infra-manager``
-    ``/Users/d8vee/.claude`` (or under)                  -> ``claude-config``
+    ``/home/user/agent_response-fix-ingestion-change`` -> ``agent_response``
+    ``/home/user/infra-manager-feat-phonebook``        -> ``infra-manager``
+    ``/home/user/.claude`` (or under)                  -> ``claude-config``
     """
     if not cwd:
         return "unknown"
-    p = cwd.replace("/Users/d8vee/", "", 1).strip("/")
+    home_prefix = str(Path.home()).rstrip("/") + "/"
+    p = cwd.replace(home_prefix, "", 1).strip("/")
     if p.startswith(".claude") or p == "":
         return "claude-config"
     seg = p.split("/", 1)[0]
