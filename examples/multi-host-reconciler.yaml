@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=../schemas/secrets-manifest.schema.json
+# Example 3: Multi-host setup (always-on Linux/Pi runner + remote app host + workstation CLI).
+schema_version: 2
+
+host_aliases:
+  app01: deploy@app01.example.internal
+
+secrets:
+  - name: metrics-ingest-token
+    owner: sre
+    classification: s2s
+    provider:
+      kind: generate
+      key_name: metrics-ingest-token
+      generate_recipe: alphanum
+      length: 32
+    locations:
+      - host: mac
+        format: rbw
+        role: source_of_truth
+        vault_item: metrics-ingest-token
+      - host: app01
+        format: flat_file
+        role: consumer
+        path: /srv/metrics/.env
+    consumers:
+      # 1. Durable Vaultwarden write FIRST (vault-before-push invariant)
+      - kind: vw_entry
+        vw_item_name: metrics-ingest-token
+      # 2. Remote .env update via SSH stdin + service reload + live HTTP verification
+      - kind: ssh_env
+        host: deploy@app01.example.internal
+        ssh_key: ~/.ssh/id_ed25519_deploy
+        env_path: /srv/metrics/.env
+        env_var: METRICS_INGEST_TOKEN
+        restart:
+          - "docker compose -f /srv/metrics/docker-compose.yml up -d ingest"
+        verify:
+          kind: http_get
+          url: https://metrics.example.internal/healthz
+          headers:
+            Authorization: "Bearer {{ secret_value }}"
+          expect_status: 200
+      # 3. Value-free audit record
+      - kind: rotation_log
+        log_path: docs/security/rotation-events.md
+    rotation:
+      cadence_days: 60
+      grace_period_sec: 600

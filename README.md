@@ -1,89 +1,196 @@
 # phonebook
 
-Value-free credential index and helper CLI. The CLI supports explicit manifest and phonebook-document paths, and can be installed from a source checkout on macOS or Linux with Python 3.11+.
+Value-free credential index, controlled secret-injection CLI/MCP server, redaction foundation, and supervised credential rotation engine for AI-assisted and operator-driven workflows.
 
-## MCP server (agent integration)
+The core security invariant across the entire repository is **zero value exposure**: no metadata lookup, MCP tool, error path, audit report, or state file is permitted to return or persist raw secret values.
 
-`tools/phonebook/mcp_server.py` exposes the CLI verbs as MCP tools so agents
-stop re-reading rules/docs each session. Install with the regular installer
-(the `mcp` extra is pulled automatically) or with `pip install -e 'tools/phonebook[mcp]'`.
+---
 
-Tools: `phonebook_find`, `phonebook_where`, `phonebook_list`,
-`phonebook_coverage`, `phonebook_doctor`, `phonebook_use`. There is
-intentionally **no tool that returns a secret value** — `use` returns only the
-post-run breadcrumb (program name + exit code), every payload is redacted
-through `leakguard` value-shapes, and manifest loading drops value-bearing
-fields. The CLI remains the source of truth; the server is a thin adapter.
+## Repository Architecture
 
-Two stdio-transport safeguards in `phonebook_use` (regression-tested in
-`tools/phonebook/tests/test_stdio_corruption.py`):
+This repository ships three layered Python packages in strict dependency order (`leakguard` → `phonebook` → `secret-rotator`):
 
-- **Child-output isolation:** the spawned command's stdout/stderr are swapped
-  to a scratch fd for the duration and discarded. Under stdio transport fd 1
-  *is* the MCP JSON-RPC stream; letting a child (docker pull progress, curl
-  bodies, tracebacks) write there corrupts the protocol and the client sees
-  the server as hung/crashed. Output-producing commands belong on the CLI
-  path (`phonebook use <name> -- <cmd>` in a shell).
-- **Wall-clock budget:** a non-exiting command is killed (whole process
-  group) and the tool returns `exit 3` instead of wedging the server's
-  request loop. Default 300s; override with `PHONEBOOK_MCP_USE_TIMEOUT`
-  (seconds; `0` disables).
+```text
+┌───────────────────────────────────────────────────────────────────────────┐
+│  tools/rotator  (package: secret-rotator · CLI: secret-rotate)            │
+│  Supervised lifecycle: mint, rotate, distribute, verify, revoke, audit    │
+│  Imports: phonebook + leakguard                                           │
+└─────────────────────────────────────┬─────────────────────────────────────┘
+                                      │
+                                      ▼
+┌───────────────────────────────────────────────────────────────────────────┐
+│  tools/phonebook  (package: phonebook · CLIs: phonebook, phonebook-mcp)   │
+│  Canonical credential discovery, consume-in-place recipes, stdin use,     │
+│  doctor diagnostics, and thin value-free MCP adapter (stdio + HTTP)       │
+│  Imports: leakguard                                                       │
+└─────────────────────────────────────┬─────────────────────────────────────┘
+                                      │
+                                      ▼
+┌───────────────────────────────────────────────────────────────────────────┐
+│  tools/leakguard  (package: leakguard · stdlib only)                      │
+│  Canonical output redaction (redact.py) and placeholder-aware,            │
+│  value-free credential-shape detection (credential_shapes.py)             │
+└───────────────────────────────────────────────────────────────────────────┘
+```
 
-Register with an MCP client (stdio):
+| Package | Directory | Console Entry Points | Documentation |
+|---|---|---|---|
+| `leakguard` | `tools/leakguard/` | *(library)* | [`tools/leakguard/README.md`](tools/leakguard/README.md) |
+| `phonebook` | `tools/phonebook/` | `phonebook`, `phonebook-mcp` | [`tools/phonebook/README.md`](tools/phonebook/README.md) |
+| `secret-rotator` | `tools/rotator/` | `secret-rotate` | [`tools/rotator/README.md`](tools/rotator/README.md) |
+
+Additional guides:
+- **Operator & Agent Manual:** [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md)
+- **Manifest Schema & IDE Autocomplete:** [`docs/MANIFEST_SCHEMA.md`](docs/MANIFEST_SCHEMA.md) · [`schemas/secrets-manifest.schema.json`](schemas/secrets-manifest.schema.json)
+- **Starter Manifest Examples:** [`examples/`](examples/) (`solo-dev-vaultwarden.yaml`, `team-sops-ci.yaml`, `multi-host-reconciler.yaml`)
+- **Security Policy & Threat Model:** [`SECURITY.md`](SECURITY.md)
+- **Contributing & Changelog:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CHANGELOG.md`](CHANGELOG.md)
+- **Capability Map & Delivery Roadmap:** [`docs/architecture/phonebook-capabilities.md`](docs/architecture/phonebook-capabilities.md)
+- **Monorepo Extraction Record:** [`docs/architecture/migration-plan.md`](docs/architecture/migration-plan.md)
+- **Headless Linux / Raspberry Pi Install:** [`docs/operations/pi5-install.md`](docs/operations/pi5-install.md)
+
+---
+
+## Quickstart Installation
+
+Requires **Python 3.11+** on macOS or Linux.
+
+```bash
+git clone <repo-url> ~/phonebook
+cd ~/phonebook
+bash scripts/install-phonebook.sh
+```
+
+The installer builds a dedicated virtual environment at `${XDG_DATA_HOME:-~/.local/share}/phonebook/venv`, installs `leakguard`, `phonebook`, `secret-rotator`, and `mcp>=1.8,<2` in dependency order, and exposes `phonebook`, `phonebook-mcp`, and `secret-rotate` in `${PHONEBOOK_BIN_DIR:-~/.local/bin}`.
+
+Ensure `~/.local/bin` is on `PATH`, initialize or symlink your manifest under `~/.config/phonebook/`, and verify health:
+
+```bash
+phonebook doctor
+secret-rotate schema-version --manifest ~/.config/phonebook/secrets-manifest.yaml
+```
+
+> **Note:** Sibling packages (`leakguard`, `phonebook`, `secret-rotator`) are not yet published on PyPI. Always install via `scripts/install-phonebook.sh` (or install `tools/leakguard`, `tools/phonebook`, and `tools/rotator` in that exact order). Re-run `bash scripts/install-phonebook.sh` after pulling updates so the installed virtualenv stays synchronized with repository commits.
+
+---
+
+## MCP Server (`phonebook-mcp`)
+
+`tools/phonebook/mcp_server.py` exposes the CLI verbs as value-free Model Context Protocol tools so coding agents can resolve canonical keys, inspect host recipes, check health, and invoke stdin-injected commands without inspecting secret-bearing files.
+
+### Exposed MCP Tools
+
+| Tool | Purpose | Value Exposure |
+|---|---|---|
+| `phonebook_find` | Resolve an informal/mental name to canonical manifest key(s) | None (metadata only) |
+| `phonebook_where` | Show storage locations or emit a remote consume-in-place recipe (`host=`) | None (metadata/template) |
+| `phonebook_list` | List manifest key names (optional `host` filter) | None (names + hosts) |
+| `phonebook_coverage` | Check which manifest-declared environment variables are set | None (presence booleans) |
+| `phonebook_doctor` | Report path provenance, manifest freshness, SoT gaps, toolchain health | None (paths + git blob IDs) |
+| `phonebook_use` | Inject credential on child `stdin` via structured `command` argv array | None (`{ok, injected, program, exit}`) |
+
+There is **intentionally no tool that returns a secret value** and **no MCP tool that mutates/rotates credentials**.
+
+### Stdio Transport Safeguards
+
+1. **Child FD Isolation:** Under MCP stdio transport, `fd 1` is the JSON-RPC protocol stream. `phonebook_use` redirects child `stdout`/`stderr` to a temporary file descriptor and discards the bytes so subprocess output can never corrupt the JSON-RPC stream or leak values into agent context. Commands whose stdout must be parsed belong on the CLI path (`phonebook use <name> -- <cmd>`).
+2. **Process-Group Timeout:** Spawned commands run in a dedicated session/process group with a wall-clock timeout (`PHONEBOOK_MCP_USE_TIMEOUT`, default `300` seconds) so hung children are terminated cleanly (`exit 3`) rather than wedging the MCP request loop.
+3. **Output Redaction:** Every emitted MCP text payload and error string passes through `leakguard.redact()` and is size-clamped (`200 KB`).
+
+### Registering `phonebook-mcp` Across Agent Clients
+
+Use the absolute binary path (`~/.local/bin/phonebook-mcp` expanded for your user) so GUI/daemon hosts that do not inherit interactive shell `PATH` connect reliably. Pin `PHONEBOOK_MANIFEST` and `PHONEBOOK_DOC` explicitly if `~/.config/phonebook/` is not populated.
+
+#### Google Antigravity (`~/.gemini/config/mcp_config.json`)
 
 ```json
 {
-  "phonebook": {
-    "type": "local",
-    "command": ["phonebook-mcp"]
+  "mcpServers": {
+    "phonebook": {
+      "command": "/Users/YOUR_USER/.local/bin/phonebook-mcp",
+      "args": [],
+      "disabled": false,
+      "env": {
+        "PHONEBOOK_MANIFEST": "/Users/YOUR_USER/.config/phonebook/secrets-manifest.yaml",
+        "PHONEBOOK_DOC": "/Users/YOUR_USER/.config/phonebook/PHONEBOOK.md"
+      }
+    }
   }
 }
 ```
 
-Pin paths per deployment with `--manifest/--doc` or the usual
-`PHONEBOOK_MANIFEST`/`PHONEBOOK_DOC` env overrides; resolution matches the CLI
-(env override > legacy repo-relative > XDG config).
+Or run `phonebook-mcp --http` as a local background service (`launchd` / `systemd`) and connect Antigravity via Streamable HTTP (`"url": "http://127.0.0.1:8765/mcp"`).
 
-## Install from a checkout
+#### Claude Code (`~/.claude.json` or repo `.mcp.json`)
 
-```bash
-bash scripts/install-phonebook.sh
+```json
+{
+  "mcpServers": {
+    "phonebook": {
+      "type": "stdio",
+      "command": "/Users/YOUR_USER/.local/bin/phonebook-mcp",
+      "args": [],
+      "env": {}
+    }
+  }
+}
 ```
 
-The installer creates a dedicated virtual environment under `${XDG_DATA_HOME:-$HOME/.local/share}/phonebook/venv` and links `phonebook` into `${PHONEBOOK_BIN_DIR:-$HOME/.local/bin}`. It does not require a system-wide Python package install, macOS Keychain, or a hard-coded `~/infra-manager` path. Ensure the bin directory is on `PATH`.
+#### Codex (`~/.codex/config.toml`)
 
-To install from a different checkout or use a different Python:
-
-```bash
-PHONEBOOK_INSTALL_DIR=/path/to/checkout/tools/phonebook \
-PYTHON=python3.12 \
-bash /path/to/checkout/scripts/install-phonebook.sh
+```toml
+[mcp_servers.phonebook]
+command = "/Users/YOUR_USER/.local/bin/phonebook-mcp"
+args = []
 ```
 
-The installed environment currently installs from the local source directory; it is not yet a published package index release. Re-run the installer after switching to a different checkout if the installed command should use that checkout's code.
+#### OpenCode (`~/.config/opencode/opencode.json`)
 
-See [phonebook capability map and delivery gaps](docs/architecture/phonebook-capabilities.md)
-for the rotator, leakguard, vault/injection, and SOC 2 evidence roadmap.
-
-## Configuration paths
-
-Pass explicit paths when running a repo-local manifest:
-
-```bash
-phonebook --manifest ./secrets-manifest.yaml \
-  --phonebook ./docs/security/PHONEBOOK.md list
+```json
+{
+  "mcp": {
+    "phonebook": {
+      "type": "local",
+      "command": ["/Users/YOUR_USER/.local/bin/phonebook-mcp"],
+      "environment": {
+        "PHONEBOOK_MANIFEST": "/Users/YOUR_USER/.config/phonebook/secrets-manifest.yaml",
+        "PHONEBOOK_DOC": "/Users/YOUR_USER/.config/phonebook/PHONEBOOK.md"
+      }
+    }
+  }
+}
 ```
 
-The CLI also accepts `PHONEBOOK_MANIFEST` and `PHONEBOOK_DOC`. `--manifest` and `--phonebook` take precedence over both.
+---
 
-When neither is given, each path resolves independently:
+## Configuration Path Resolution
 
-1. `PHONEBOOK_MANIFEST` / `PHONEBOOK_DOC`, if set
-2. the legacy repo-relative path (`secrets-manifest.yaml`, `docs/security/PHONEBOOK.md`) if that file exists in the current directory
-3. the XDG config location — `$XDG_CONFIG_HOME/phonebook/`, or `~/.config/phonebook/` when `XDG_CONFIG_HOME` is unset
+`phonebook` and `phonebook-mcp` resolve manifest and rendered-index paths independently in this order:
 
-Step 2 keeps existing repo-based usage working unchanged. Step 3 means an installed copy works outside a checkout, and does not require `XDG_CONFIG_HOME` to be exported in a login shell.
+1. **CLI flags:** `--manifest PATH` / `--phonebook PATH` (`--doc PATH` on `phonebook-mcp`)
+2. **Environment variables:** `PHONEBOOK_MANIFEST` / `PHONEBOOK_DOC`
+3. **Repo-local paths (if present in `cwd`):** `./secrets-manifest.yaml` and `./docs/security/PHONEBOOK.md`
+4. **XDG config fallback:** `${XDG_CONFIG_HOME:-~/.config}/phonebook/secrets-manifest.yaml` and `PHONEBOOK.md`
 
-## Linux portability scope
+> **Important (`secret-rotate` difference):** `secret-rotate` walks upward from `cwd` looking for `secrets-manifest.yaml` and does not automatically fall back to `~/.config/phonebook/`. Outside a manifest repository, always pass `--manifest PATH` *after* the `secret-rotate` subcommand (for example: `secret-rotate list --manifest ~/.config/phonebook/secrets-manifest.yaml`).
 
-The installed package, help, and metadata-only commands such as `list` and `find` can run on Linux with a supplied manifest. This change does **not** make secret retrieval portable: `phonebook use` still requires the existing manifest source-of-truth policy and its configured reader (currently Mac-hosted rbw/SOPS assumptions). It does not install rbw, configure vault access, or enable Linux secret injection. Do not infer that Linux installation alone authorizes or supports retrieval of secrets on that host.
+---
+
+## Platform & Portability Scope
+
+- **Cross-platform (macOS & Linux):** `leakguard`, `phonebook-mcp` metadata tools (`find`, `where`, `list`, `coverage`, `doctor`), and `secret-rotate` read-only inspection/validation run anywhere with Python 3.11+ and a valid manifest.
+- **Secret injection (`phonebook use` / `phonebook_use`) & live rotation:** Require the configured source-of-truth reader (`rbw` unlocked Bitwarden/Vaultwarden agent or `sops` + `age` key) and currently check for a `host: mac` source-of-truth entry in `locations[]`. Installing the CLI on Linux does not automatically provision vault readers or cross-host secret retrieval.
+
+---
+
+## Bundled Agent Skills
+
+Ready-to-install `SKILL.md` definitions live inside the repository:
+- `tools/phonebook/skills/phonebook/SKILL.md` — discovery and safe stdin consumption workflow
+- `tools/rotator/skills/rotator/SKILL.md` — supervised credential rotation, readiness audit, and recovery workflow
+
+---
+
+## License
+
+Licensed under the **Apache License, Version 2.0** ([`LICENSE`](LICENSE)). Redistributions and forks must retain [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE) (including Section 6 trademark protections). Contributions are governed by Section 5 of the Apache License, Version 2.0.

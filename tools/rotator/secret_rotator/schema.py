@@ -1,13 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
 """Pydantic schema for secrets-manifest.yaml.
 
-Reference: docs/security/secret-rotator-design.md §5.
+Reference: docs/MANIFEST_SCHEMA.md.
 """
+import os
 import re
 import warnings
 from datetime import date
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+
+HostSlug = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")]
 
 VerifyKind = Literal[
     "http_200",          # GET URL, expect 200 (no auth)
@@ -384,8 +388,7 @@ class Location(BaseModel):
 
     model_config = {"extra": "forbid"}
 
-    # "awayserver01" = Docker Mailserver host (OCI x86, 141.148.91.102).
-    host: Literal["mac", "pi5", "pi4", "atlas", "artemis", "dreamfyre", "mediaserver", "oci-vm1", "oci-vm2", "oci-vm3", "awayserver01", "cloudflare"]
+    host: HostSlug
     format: Literal["rbw", "sops", "env_var", "n8n_credential", "ssh_key", "flat_file", "json_field", "cf_worker_secret"]
     role: Literal["source_of_truth", "consumer", "cache"]
     vault_item: Optional[str] = None
@@ -445,7 +448,7 @@ class Rotation(BaseModel):
 
 class Secret(BaseModel):
     name: str
-    owner: str = "drmejia"
+    owner: str = ""
     classification: Classification = "api"
     provider: Provider
     consumers: list[Consumer]
@@ -484,13 +487,24 @@ class Secret(BaseModel):
 
 
 # PAN-762 step 7 — Manifest-level invariant helpers.
-def _has_mac_sot(secret) -> bool:
+def _has_local_sot(secret, sot_host: Optional[str] = None) -> bool:
+    """Return True if `secret` declares a durable rbw|sops source_of_truth.
+
+    When `sot_host` (or env `PHONEBOOK_LOCAL_HOST`) is provided, restricts to
+    that host; otherwise any valid host with format in {rbw, sops} and
+    role=source_of_truth satisfies the invariant.
+    """
+    target_host = sot_host if sot_host is not None else os.environ.get("PHONEBOOK_LOCAL_HOST")
     return any(
-        location.host == "mac"
+        (target_host is None or location.host == target_host)
         and location.format in {"rbw", "sops"}
         and location.role == "source_of_truth"
         for location in secret.locations
     )
+
+
+def _has_mac_sot(secret) -> bool:
+    return _has_local_sot(secret, sot_host="mac")
 
 
 def _ssh_key_paired_with_hostname_var(secret) -> Optional[str]:
@@ -511,10 +525,22 @@ def _ssh_key_paired_with_hostname_var(secret) -> Optional[str]:
 
 class Manifest(BaseModel):
     schema_version: int = 1
+    default_owner: str = ""
+    host_aliases: dict[str, str] = Field(default_factory=dict)
+    allowed_hosts: Optional[list[str]] = None
     secrets: list[Secret]
 
     @model_validator(mode="after")
     def _validate_locations_invariant(self):
+        # Optional fleet allowlist check when manifest declares allowed_hosts.
+        if self.allowed_hosts is not None:
+            allowed = set(self.allowed_hosts)
+            for s in self.secrets:
+                for loc in s.locations:
+                    if loc.host not in allowed:
+                        raise ValueError(
+                            f"secret={s.name}: location host={loc.host!r} not in allowed_hosts"
+                        )
         # Pair check is hard-error in all schema versions.
         for s in self.secrets:
             paired = _ssh_key_paired_with_hostname_var(s)
@@ -550,14 +576,13 @@ class Manifest(BaseModel):
                 continue
             if getattr(s.provider, "kind", None) == "manual":
                 continue
-            if not _has_mac_sot(s):
+            if not _has_local_sot(s):
                 if self.schema_version >= 2:
                     raise ValueError(
-                        f"secret={s.name}: no source_of_truth on host=mac "
-                        f"with format in rbw|sops"
+                        f"secret={s.name}: no source_of_truth with format in rbw|sops"
                     )
                 warnings.warn(
-                    f"secret={s.name}: no source_of_truth on host=mac with format "
+                    f"secret={s.name}: no source_of_truth with format "
                     f"in rbw|sops (schema_version=2 will hard-error)",
                     stacklevel=2,
                 )

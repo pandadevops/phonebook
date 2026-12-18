@@ -42,7 +42,29 @@ for _noisy in ("httpx", "httpcore", "urllib3", "requests"):
 
 app = typer.Typer(no_args_is_help=True, help="Secret rotator CLI (PAN-354).")
 audit_app = typer.Typer(no_args_is_help=True, help="Audit subcommands.")
+runner_app = typer.Typer(no_args_is_help=True, help="Unattended runner commands.")
+service_app = typer.Typer(no_args_is_help=True, help="Native OS service manager (launchd / systemd --user).")
 app.add_typer(audit_app, name="audit")
+app.add_typer(runner_app, name="runner")
+app.add_typer(service_app, name="service")
+
+_ROOT_MANIFEST: Optional[Path] = None
+
+
+@app.callback()
+def _root_options(
+    manifest: Optional[Path] = typer.Option(
+        None,
+        "--manifest",
+        help="Path to secrets-manifest.yaml (accepted before or after subcommands).",
+    ),
+) -> None:
+    global _ROOT_MANIFEST
+    _ROOT_MANIFEST = manifest
+
+
+def _resolve_manifest(manifest: Optional[Path]) -> Path:
+    return find_manifest_path(manifest or _ROOT_MANIFEST)
 
 # 2026-09-21 fix: restore the administrator-approved narrow `manifest add-source`
 # op (ac3794c) that was dropped from this branch during the TypeSafe merge rebase.
@@ -125,7 +147,7 @@ def _load_redact():
 
 
 def load_manifest(path: Optional[Path] = None) -> Manifest:
-    p = path or find_manifest_path()
+    p = _resolve_manifest(path)
     raw = yaml.safe_load(p.read_text())
     return Manifest.model_validate(raw)
 
@@ -134,10 +156,38 @@ def load_manifest(path: Optional[Path] = None) -> Manifest:
 def cmd_list(
     manifest: Optional[Path] = typer.Option(None, help="Path to secrets-manifest.yaml"),
     status_filter: Optional[str] = typer.Option(None, "--status", help="Filter: never|current|warn|overdue"),
+    json_out: bool = typer.Option(False, "--json", help="Emit structured value-free JSON"),
 ):
     """List all secrets with rotation status."""
-    m = load_manifest(manifest)
+    import json
+    from leakguard.redact import redact
+
+    m = load_manifest(manifest or _ROOT_MANIFEST)
     today = date.today()
+    rows = sorted(m.secrets, key=lambda s: (s.status(today) != "overdue", s.name))
+    if json_out:
+        filtered = [s for s in rows if not status_filter or s.status(today) == status_filter]
+        payload = {
+            "schema_version": 1,
+            "ok": True,
+            "exit_code": 0,
+            "data": {
+                "secrets": [
+                    {
+                        "name": s.name,
+                        "classification": s.classification,
+                        "provider": s.provider.kind,
+                        "last_rotated": s.last_rotated.isoformat() if s.last_rotated else None,
+                        "days_until_due": s.days_until_due(today),
+                        "status": s.status(today),
+                    }
+                    for s in filtered
+                ]
+            },
+            "warnings": [],
+        }
+        print(redact(json.dumps(payload, indent=2)))
+        return
 
     table = Table(title=f"Secrets ({len(m.secrets)} total) — {today.isoformat()}")
     table.add_column("Name", style="cyan")
@@ -147,7 +197,6 @@ def cmd_list(
     table.add_column("Days Until Due", justify="right")
     table.add_column("Status")
 
-    rows = sorted(m.secrets, key=lambda s: (s.status(today) != "overdue", s.name))
     for s in rows:
         st = s.status(today)
         if status_filter and st != status_filter:
@@ -171,14 +220,41 @@ def cmd_list(
 def cmd_show(
     name: str = typer.Argument(..., help="Secret name (must match manifest entry)"),
     manifest: Optional[Path] = typer.Option(None),
+    json_out: bool = typer.Option(False, "--json", help="Emit structured value-free JSON"),
 ):
     """Show full detail of one secret (no values, just metadata)."""
-    m = load_manifest(manifest)
+    import json
+    from leakguard.redact import redact
+
+    m = load_manifest(manifest or _ROOT_MANIFEST)
     s = m.by_name(name)
     if s is None:
-        console.print(f"[red]Not found:[/red] {name}")
-        console.print(f"Available: {', '.join(sorted(x.name for x in m.secrets))}")
+        if json_out:
+            print(json.dumps({"schema_version": 1, "ok": False, "exit_code": 1, "data": {"error": f"Not found: {name}"}, "warnings": []}))
+        else:
+            console.print(f"[red]Not found:[/red] {name}")
+            console.print(f"Available: {', '.join(sorted(x.name for x in m.secrets))}")
         raise typer.Exit(1)
+    if json_out:
+        payload = {
+            "schema_version": 1,
+            "ok": True,
+            "exit_code": 0,
+            "data": {
+                "name": s.name,
+                "owner": s.owner,
+                "classification": s.classification,
+                "provider": s.provider.kind,
+                "cadence_days": s.rotation.cadence_days,
+                "last_rotated": s.last_rotated.isoformat() if s.last_rotated else None,
+                "last_verified": s.last_verified.isoformat() if s.last_verified else None,
+                "status": s.status(),
+                "consumers": [{"kind": c.kind, "host": c.host, "env_var": c.env_var} for c in s.consumers],
+            },
+            "warnings": [],
+        }
+        print(redact(json.dumps(payload, indent=2)))
+        return
 
     console.print(f"[bold cyan]{s.name}[/bold cyan]")
     console.print(f"  owner:           {s.owner}")
@@ -908,16 +984,18 @@ def cmd_rotate(
     manifest: Optional[Path] = typer.Option(None, help="Path to secrets-manifest.yaml"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview only — no consumer writes"),
     resume: bool = typer.Option(False, "--resume", help="Pick up an in-flight rotation"),
+    if_due: bool = typer.Option(False, "--if-due", help="Skip cleanly if secret is not overdue/never"),
 ):
-    """Drive a rotation through the state machine (Phase 3: local provider only)."""
+    """Drive a rotation through the state machine."""
     import logging
 
     from secret_rotator.engine import EngineError, RotationEngine
+    from secret_rotator.providers import SUPPORTED_PROVIDER_KINDS
     from secret_rotator.state import LockAcquireError, scrub_text, secret_lock
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    manifest_path = manifest or find_manifest_path()
+    manifest_path = _resolve_manifest(manifest)
     m = load_manifest(manifest_path)
     state_dir = _state_dir_for(manifest_path)
 
@@ -926,28 +1004,10 @@ def cmd_rotate(
         console.print(f"[red]Not found:[/red] {name}")
         raise typer.Exit(1)
 
-    from secret_rotator.providers import MANUAL_PROVIDER_KINDS
-
-    supported_kinds = {
-        "local",
-        "generate",
-        "saas-cloudflare",
-        "saas-google-api-key",
-        "saas-cf-tunnel",
-        "saas-gitlab",
-        "saas-gitlab-runner",
-        "saas-anthropic-admin",
-        "saas-anthropic-managed",
-        "saas-render-admin",
-        "saas-resend",
-        "saas-oci",
-        "saas-portainer",
-        "ssh-postgres",
-    } | MANUAL_PROVIDER_KINDS
-    if secret.provider.kind not in supported_kinds:
+    if secret.provider.kind not in SUPPORTED_PROVIDER_KINDS:
         console.print(
             f"[red]Provider kind '{secret.provider.kind}' not yet supported. "
-            f"Supported: {sorted(supported_kinds)}.[/red]"
+            f"Supported: {sorted(SUPPORTED_PROVIDER_KINDS)}.[/red]"
         )
         raise typer.Exit(2)
 
@@ -955,7 +1015,7 @@ def cmd_rotate(
 
     try:
         with secret_lock(state_dir, name):
-            state = engine.rotate(name, resume=resume)
+            state = engine.rotate(name, resume=resume, if_due=if_due)
     except LockAcquireError as e:
         console.print(f"[yellow]{e}[/yellow]")
         raise typer.Exit(3)
@@ -1098,6 +1158,7 @@ def cmd_rotate_due(
         help="Also rotate manual/operator-gated kinds (default: skip)",
     ),
     limit: Optional[int] = typer.Option(None, "--limit", help="Cap rotations per run"),
+    batch_mr: bool = typer.Option(False, "--batch-mr", help="Commit all rotated metadata in one consolidated branch/MR"),
 ):
     """Rotate every secret currently `overdue` per its cadence (PAN-498 Phase 7 #5).
 
@@ -1110,26 +1171,12 @@ def cmd_rotate_due(
     import json
 
     from secret_rotator.engine import EngineError, RotationEngine
-    from secret_rotator.providers import MANUAL_PROVIDER_KINDS
+    from secret_rotator.providers import AUTO_CAPABLE_PROVIDER_KINDS, MANUAL_PROVIDER_KINDS
     from secret_rotator.state import LockAcquireError, load_state, scrub_text, secret_lock
 
-    AUTO_CAPABLE = {
-        "local",
-        "generate",
-        "saas-cloudflare",
-        "saas-google-api-key",
-        "saas-cf-tunnel",
-        "saas-gitlab",
-        "saas-gitlab-runner",
-        "saas-anthropic-admin",
-        "saas-anthropic-managed",
-        "saas-render-admin",
-        "saas-oci",
-        "saas-portainer",
-        "saas-resend",
-    }
+    AUTO_CAPABLE = AUTO_CAPABLE_PROVIDER_KINDS
 
-    manifest_path = manifest or find_manifest_path()
+    manifest_path = _resolve_manifest(manifest)
     m = load_manifest(manifest_path)
     state_dir = _state_dir_for(manifest_path)
     today = date.today()
@@ -1224,9 +1271,9 @@ def cmd_rotate_due(
             continue
 
         try:
-            engine = RotationEngine(m, manifest_path, state_dir, dry_run=False)
+            engine = RotationEngine(m, manifest_path, state_dir, dry_run=False, no_git=batch_mr)
             with secret_lock(state_dir, s.name):
-                state = engine.rotate(s.name, resume=False)
+                state = engine.rotate(s.name, resume=False, if_due=True)
             outcome = "rotated" if state.step == "done" else f"incomplete:{state.step}"
             if state.step == "done":
                 rotated += 1
@@ -1259,8 +1306,166 @@ def cmd_rotate_due(
     }
     print(json.dumps(summary))
 
+    if batch_mr and rotated:
+        from secret_rotator.gitflow import commit_credential_docs
+        repo_root = manifest_path.parent
+        paths = [manifest_path]
+        pb_doc = repo_root / "docs" / "security" / "PHONEBOOK.md"
+        if pb_doc.exists():
+            paths.append(pb_doc)
+        try:
+            commit_credential_docs(repo_root, paths, f"batch-{rotated}", dry_run=False)
+        except Exception:
+            pass
+
     if failed:
         raise typer.Exit(1)
+
+
+@app.command("capture")
+def cmd_capture(
+    name: str = typer.Argument(..., help="Vaultwarden item name to capture"),
+    terminal: bool = typer.Option(False, "--terminal", "-t", help="Force terminal prompt mode"),
+):
+    """Capture a secret into Vaultwarden via stdin (replaces legacy pin/vw-add)."""
+    from secret_rotator.runner import capture_secret
+
+    rc = capture_secret(name, terminal=terminal)
+    if rc != 0:
+        raise typer.Exit(rc)
+
+
+@app.command("plan-due")
+def cmd_plan_due(
+    for_host: str = typer.Option(..., "--for-host", help="Target host slug (e.g. pi5, mac)"),
+    manifest: Optional[Path] = typer.Option(None, help="Path to secrets-manifest.yaml"),
+    json_out: bool = typer.Option(False, "--json", help="Emit structured JSON"),
+):
+    """Partition due secrets into safe, defer_by_design, and preflight_broken for a host."""
+    import json
+    from leakguard.redact import redact
+    from secret_rotator.runner import plan_due_for_host
+
+    m = load_manifest(_resolve_manifest(manifest))
+    items = plan_due_for_host(m, for_host)
+    if json_out:
+        payload = {
+            "schema_version": 1,
+            "ok": True,
+            "exit_code": 0,
+            "data": {
+                "for_host": for_host,
+                "items": [
+                    {
+                        "name": it.name,
+                        "bucket": it.bucket,
+                        "reason": it.reason,
+                        "blocking_host": it.blocking_host,
+                    }
+                    for it in items
+                ],
+            },
+            "warnings": [],
+        }
+        print(redact(json.dumps(payload, indent=2)))
+        return
+    if not items:
+        console.print(f"[green]No due secrets for host={for_host}.[/green]")
+        return
+    for it in items:
+        console.print(f"  {it.bucket:<17} {it.name}  ({it.reason})")
+
+
+@app.command("verify")
+def cmd_verify(
+    name: Optional[str] = typer.Argument(None, help="Secret name (omit to verify all configured verifiers)"),
+    manifest: Optional[Path] = typer.Option(None, help="Path to secrets-manifest.yaml"),
+    json_out: bool = typer.Option(False, "--json", help="Emit structured JSON"),
+):
+    """Run read-only live verifiers without rotating."""
+    import json
+    from leakguard.redact import redact
+    from secret_rotator.runner import verify_secrets
+
+    m = load_manifest(_resolve_manifest(manifest))
+    try:
+        results = verify_secrets(m, name=name)
+    except KeyError:
+        console.print(f"[red]Not found:[/red] {name}")
+        raise typer.Exit(1)
+    ok = all(r["status"] != "fail" for r in results)
+    if json_out:
+        print(redact(json.dumps({"schema_version": 1, "ok": ok, "exit_code": 0 if ok else 1, "data": {"results": results}, "warnings": []}, indent=2)))
+    else:
+        for r in results:
+            console.print(f"  {r['secret']} [{r['verifier']}] → {r['status']}")
+    if not ok:
+        raise typer.Exit(1)
+
+
+@runner_app.command("tick")
+def cmd_runner_tick(
+    manifest: Optional[Path] = typer.Option(None, help="Path to secrets-manifest.yaml"),
+    config: Optional[Path] = typer.Option(None, "--config", help="Path to runner.toml"),
+    for_host: Optional[str] = typer.Option(None, "--for-host", help="Override local host slug"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Plan only without rotating or stamping"),
+):
+    """Run one unattended rotation tick (replaces legacy bash runner scripts)."""
+    import json
+    from leakguard.redact import redact
+    from secret_rotator.runner import runner_tick
+
+    res = runner_tick(_resolve_manifest(manifest), config_path=config, for_host=for_host, dry_run=dry_run)
+    print(redact(json.dumps(res, indent=2)))
+    if not res.get("ok", False):
+        raise typer.Exit(1)
+
+
+@app.command("watchdog")
+def cmd_watchdog(
+    manifest: Optional[Path] = typer.Option(None, help="Path to secrets-manifest.yaml"),
+    config: Optional[Path] = typer.Option(None, "--config", help="Path to runner.toml"),
+    max_heartbeat_hours: float = typer.Option(24.0, "--max-heartbeat-hours"),
+):
+    """Check runner heartbeat freshness and overdue secrets."""
+    import json
+    from leakguard.redact import redact
+    from secret_rotator.runner import watchdog_check
+
+    res = watchdog_check(_resolve_manifest(manifest), config_path=config, max_heartbeat_hours=max_heartbeat_hours)
+    print(redact(json.dumps(res, indent=2)))
+    if not res.get("ok", False):
+        raise typer.Exit(1)
+
+
+@service_app.command("install")
+def cmd_service_install(
+    config: Optional[Path] = typer.Option(None, "--config", help="Path to runner.toml"),
+    interval_sec: int = typer.Option(3600, "--interval-sec"),
+):
+    """Install native launchd (macOS) or systemd --user (Linux/WSL2) timer."""
+    import json
+    from secret_rotator.runner import service_manage
+
+    print(json.dumps(service_manage("install", config_path=config, interval_sec=interval_sec), indent=2))
+
+
+@service_app.command("status")
+def cmd_service_status():
+    """Check native OS service installation status."""
+    import json
+    from secret_rotator.runner import service_manage
+
+    print(json.dumps(service_manage("status"), indent=2))
+
+
+@service_app.command("uninstall")
+def cmd_service_uninstall():
+    """Remove native OS service unit."""
+    import json
+    from secret_rotator.runner import service_manage
+
+    print(json.dumps(service_manage("uninstall"), indent=2))
 
 
 if __name__ == "__main__":

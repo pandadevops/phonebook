@@ -70,7 +70,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 # `.yml`, `.yaml`, `.toml` are the code/config a credential could be pasted
 # into. Binary and asset extensions are absent by construction (we only ever
 # reach text files the gate can read as UTF-8).
-SOURCE_SUFFIXES = {".py", ".sh", ".yml", ".yaml", ".toml"}
+SOURCE_SUFFIXES = {".py", ".sh", ".yml", ".yaml", ".toml", ".json"}
 
 # Markdown: EVERY tracked `.md` is in scope — `docs/**` plus the repo-root
 # README and the per-module READMEs. The per-module READMEs were briefly out of

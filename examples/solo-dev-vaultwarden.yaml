@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=../schemas/secrets-manifest.schema.json
+# Example 1: Solo developer using Vaultwarden / Bitwarden (rbw) on a workstation.
+# Save to ~/.config/phonebook/secrets-manifest.yaml and run `phonebook doctor`.
+schema_version: 2
+
+secrets:
+  - name: resend-transactional-mail
+    owner: devops
+    classification: api
+    provider:
+      kind: saas-resend
+      admin_key_ref: vw://resend-admin-full-access
+      key_name: resend-transactional-mail
+    locations:
+      - host: mac
+        format: rbw
+        role: source_of_truth
+        vault_item: resend-transactional-mail
+      - host: mac
+        format: env_var
+        role: consumer
+        var: RESEND_API_KEY
+    consumers:
+      - kind: vw_entry
+        vw_item_name: resend-transactional-mail
+      - kind: rotation_log
+        log_path: docs/security/rotation-events.md
+    rotation:
+      cadence_days: 90
+    notes: "Transactional email API key; consume locally via `phonebook use resend-transactional-mail -- <cmd>`."
+
+  - name: app-webhook-signing-key
+    owner: devops
+    classification: s2s
+    provider:
+      kind: generate
+      key_name: app-webhook-signing-key
+      generate_recipe: alphanum
+      length: 40
+    locations:
+      - host: mac
+        format: rbw
+        role: source_of_truth
+        vault_item: app-webhook-signing-key
+    consumers:
+      - kind: vw_entry
+        vw_item_name: app-webhook-signing-key
+      - kind: rotation_log
+        log_path: docs/security/rotation-events.md
+    rotation:
+      cadence_days: 180

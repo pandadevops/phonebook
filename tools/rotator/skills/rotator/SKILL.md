@@ -32,7 +32,7 @@ Get explicit operator authorization for the named credential, consumers, and mut
 - Distribution stops on failure. Verification should precede old-key revocation. Do not assume the modeled grace period is enforced by an actual wait.
 - `rotate-due` is plan-only by default; `--auto` executes overdue entries. Supervised consumer kinds may be excluded even with `--include-manual`; do not bypass those exclusions.
 - `mint NAME` is first issuance for the `generate` provider and requires a Vaultwarden consumer. Unknown vault presence fails closed. `--force` deliberately overwrites and needs separate explicit approval.
-- Preserve vault-before-device consumer ordering and source-of-truth policy. Never SSH dreamfyre (.240); use the approved Portainer route.
+- Preserve vault-before-device consumer ordering and source-of-truth policy. Respect host access boundaries: never SSH to appliances or hosts where SSH is prohibited by policy; use their declared API consumer route (such as `cf_tunnel_creds_json_portainer`).
 
 ## Partial failure and recovery
 

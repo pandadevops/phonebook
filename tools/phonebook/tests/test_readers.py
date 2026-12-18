@@ -38,7 +38,7 @@ def test_log_file_records_key_only_no_value(tmp_path, monkeypatch):
     from phonebook.resolve import _log_lookup
     monkeypatch.setenv("HOME", str(tmp_path))
     _log_lookup(name="my-key", fmt="rbw", exit_code=0)
-    log_path = tmp_path / ".claude" / "logs" / "phonebook-lookups.log"
+    log_path = tmp_path / ".local" / "state" / "phonebook" / "lookups.log"
     assert log_path.exists()
     text = log_path.read_text()
     assert "key=my-key" in text

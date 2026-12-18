@@ -1,6 +1,8 @@
 # Migration plan — three modules, one canonical repo
 
-Status: in progress. This repo (`pandadevops/phonebook`) is the source of truth for
+> **Status update (2026-12):** Slice 1 (`tools/leakguard/`) and Slice 2 (`tools/rotator/`) are **merged and active on `main`**, alongside `phonebook-mcp` (`tools/phonebook/mcp_server.py`), value-free shape detection (`detect_credential_shape_hits`), rotator evidence redaction, and bundled `phonebook` / `rotator` skills (MRs !15–!21). Retain the historical notes below as the extraction record; see [`phonebook-capabilities.md`](phonebook-capabilities.md), [`../USER_MANUAL.md`](../USER_MANUAL.md), and the module READMEs for current capabilities and remaining Slice 3 / public-release decoupling work.
+
+Status at authoring (2026-09-30): in progress. This repo (`pandadevops/phonebook`) is the source of truth for
 all three modules. `infra-manager` becomes a *consumer*, not a second copy.
 
 ## Module layout

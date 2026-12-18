@@ -1,7 +1,9 @@
 [project]
 name = "leakguard"
-version = "0.1.0"
+version = "0.2.0"
+description = "Zero-dependency credential-shape detection and output redaction."
 requires-python = ">=3.11"
+license = "Apache-2.0"
 # No runtime dependencies, deliberately. This is the bottom layer: phonebook and
 # rotator both import it, and any dependency it gained would be one more thing
 # that has to resolve before a value-free tree can be scanned.
@@ -11,7 +13,7 @@ dependencies = []
 dev = ["pytest>=8"]
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]

@@ -1,81 +1,131 @@
-# phonebook
+# phonebook (`tools/phonebook`)
 
-Value-free credential index and helper CLI. The CLI supports explicit manifest and phonebook-document paths, and can be installed from a source checkout on macOS or Linux with Python 3.11+.
+Value-free credential discovery CLI (`phonebook`) and Model Context Protocol adapter (`phonebook-mcp`).
 
-## MCP server (`phonebook-mcp`)
+Depends only on `pyyaml`, `pydantic>=2`, and sibling package `leakguard` (plus `mcp>=1.8,<2` for the `mcp` extra).
 
-`mcp_server.py` is a thin, value-free MCP adapter over these CLI verbs:
+---
 
-| MCP tool | CLI verb | Notes |
+## Security Model & Verb Allowlist
+
+`phonebook` enforces a strict verb allowlist (`ALLOWED_VERBS`):
+- Allowed: `find`, `where`, `list`, `coverage`, `doctor`, `use`
+- Explicitly rejected (`REJECTED_VERBS`): `show`, `get`, `cat`, `dump`, `print`, `export`, `fetch`, `read`
+
+No command or MCP tool returns raw secret material:
+- Lookup commands read only `secrets-manifest.yaml` metadata (value-bearing keys are stripped on load in `mcp_server.py`).
+- `use` pipes the secret directly from the configured local source-of-truth reader (`rbw` or `sops`) into the child process's `stdin` using an `argv` vector (no shell interpolation) and emits only a value-free stderr breadcrumb (`[phonebook] injected '<name>' via stdin into: <program>`).
+- Shell trace protection refuses execution (`exit 6`) whenever `SHELLOPTS` contains `xtrace` or `PS4` is non-default.
+- Freshness guard checks `PHONEBOOK.md` mtime against `secrets-manifest.yaml` (with a 2-second git-checkout grace window) and fails closed on `use` (`exit 7`) if the rendered index is stale.
+
+---
+
+## CLI Reference & Exit Codes
+
+```bash
+# Resolve an informal/mental description to canonical manifest key(s)
+phonebook find "gitlab pat"
+
+# Inspect storage locations or emit a remote consume-in-place SSH incantation
+phonebook where <canonical-key>
+phonebook where <canonical-key> --host <host-or-alias>
+
+# List all canonical keys (optionally filtered by host)
+phonebook list [--host <host>]
+
+# Compare manifest-declared env_var locations against the current environment
+phonebook coverage
+
+# Value-free diagnostics: resolution layer, git blob freshness, SoT gaps, rotator import
+phonebook doctor
+
+# Run a consumer process with the secret delivered on stdin
+phonebook use <canonical-key> -- <program> [args...]
+```
+
+### Exit Code Contract
+
+| Code | Constant | Meaning |
 |---|---|---|
-| `phonebook_find` | `find` | mental name → canonical key(s); synonyms + semantic fallback |
-| `phonebook_where` | `where` | locations; `host=` emits consume-in-place recipe |
-| `phonebook_list` | `list` | key names, optional `--host` filter |
-| `phonebook_coverage` | `coverage` | env-var-vs-manifest scan |
-| `phonebook_doctor` | `doctor` | resolution/freshness/SoT-gap health report |
-| `phonebook_use` | `use` | runs argv vector with secret on stdin; returns breadcrumb only |
+| `0` | `EXIT_OK` | Command succeeded (or child process exited `0` under `use`) |
+| `2` | `EXIT_USAGE` | Invalid verb, flag, or missing `-- <cmd>` on `use` |
+| `3` | `EXIT_GENERIC` | Unsupported in-place consumer kind, reader runtime error, or child timeout |
+| `4` | `EXIT_NOT_FOUND` | Secret name or target consumer host not found in manifest |
+| `5` | `EXIT_NO_SOT` | Secret has no `role: source_of_truth` with `format: rbw\|sops` on `host: mac` |
+| `6` | `EXIT_XTRACE` | Shell tracing (`SHELLOPTS=xtrace` or custom `PS4`) detected; refused |
+| `7` | `EXIT_STALE_PHONEBOOK` | `PHONEBOOK.md` older than `secrets-manifest.yaml` during `use`; run `secret-rotate audit regen-phonebook` |
 
-Security invariants (tested in `tests/test_mcp_server.py`):
+*(When `phonebook use` dispatches a child command, `phonebook` propagates the child's exit code.)*
 
-- no tool returns a secret value; `use` returns `{ok, injected, program, exit}` only;
-- all payloads pass `leakguard.redact()` (D5-superset value shapes) and are size-clamped;
-- manifest loads drop value-bearing fields (`<VALUE-BEARING-FIELD-DROPPED>`);
-- fail-closed: unknown key never dispatches a subprocess; xtrace env refuses;
-- argv-array execution only — no shell interpolation.
+---
 
-Run: `phonebook-mcp` (stdio; `--http` for streamable-http on 127.0.0.1:8765).
-The installer installs the `mcp` extra and symlinks `~/.local/bin/phonebook-mcp`.
+## MCP Server (`phonebook-mcp`)
 
-## Install from a checkout
+`mcp_server.py` wraps the exact CLI parser and `resolve` functions in-process so CLI and MCP behavior never diverge.
 
-```bash
-bash scripts/install-phonebook.sh
-```
+| MCP Tool | Arguments | CLI Equivalent | Output Contract |
+|---|---|---|---|
+| `phonebook_find` | `term: str` | `phonebook find <term>` | Redacted text + `[exit N]` |
+| `phonebook_where` | `name: str, host: str \| None` | `phonebook where <name> [--host <host>]` | Redacted location rows or consume-in-place recipe |
+| `phonebook_list` | `host: str \| None` | `phonebook list [--host <host>]` | Redacted key list |
+| `phonebook_coverage` | *(none)* | `phonebook coverage` | Redacted env-coverage summary |
+| `phonebook_doctor` | *(none)* | `phonebook doctor` | Redacted health & freshness diagnostics |
+| `phonebook_use` | `name: str, command: list[str]` | `phonebook use <name> -- <argv...>` | `{"ok": bool, "injected": name, "program": argv[0], "exit": rc}` |
 
-The installer creates a dedicated virtual environment under `${XDG_DATA_HOME:-$HOME/.local/share}/phonebook/venv` and links `phonebook` into `${PHONEBOOK_BIN_DIR:-$HOME/.local/bin}`. It does not require a system-wide Python package install, macOS Keychain, or a hard-coded `~/infra-manager` path. Ensure the bin directory is on `PATH`.
-
-To install from a different checkout or use a different Python:
-
-```bash
-PHONEBOOK_INSTALL_DIR=/path/to/checkout/tools/phonebook \
-PYTHON=python3.12 \
-bash /path/to/checkout/scripts/install-phonebook.sh
-```
-
-The installed environment currently installs from the local source directory; it is not yet a published package index release. Re-run the installer after switching to a different checkout if the installed command should use that checkout's code.
-
-## Configuration paths
-
-Pass explicit paths when running a repo-local manifest:
+### Transports & Runtime Options
 
 ```bash
-phonebook --manifest ./secrets-manifest.yaml \
-  --phonebook ./docs/security/PHONEBOOK.md list
+# Default: stdio transport (spawned per client session)
+phonebook-mcp [--manifest PATH] [--doc PATH]
+
+# Local daemon mode: Streamable HTTP on 127.0.0.1:8765
+phonebook-mcp --http [--manifest PATH] [--doc PATH]
 ```
 
-The CLI also accepts `PHONEBOOK_MANIFEST` and `PHONEBOOK_DOC`. Otherwise, when `XDG_CONFIG_HOME` is set, defaults are:
+Environment variables:
+- `PHONEBOOK_MANIFEST` — explicit path to `secrets-manifest.yaml`
+- `PHONEBOOK_DOC` — explicit path to `PHONEBOOK.md`
+- `PHONEBOOK_MCP_USE_TIMEOUT` — wall-clock timeout in seconds for `phonebook_use` child process trees (default `300`; `0` disables)
+- `TYPESAFE_PHONEBOOK_FIND` — `live` (default) or `off` to disable optional TypeSafe semantic fallback when deterministic `find` is empty/ambiguous
 
-- `$XDG_CONFIG_HOME/phonebook/secrets-manifest.yaml`
-- `$XDG_CONFIG_HOME/phonebook/PHONEBOOK.md`
+### Why `phonebook_use` Discards Child Stdout/Stderr
 
-Without XDG configuration, it preserves the existing repo-relative defaults. `--manifest` and `--phonebook` command-line options take precedence over environment variables.
+Under MCP stdio transport, file descriptor `1` is the JSON-RPC framing stream. Any stray bytes written by a child process (`curl`, `docker`, stack traces) corrupt the JSON-RPC stream and drop the MCP connection. `_ChildFDRedirect` swaps `fd 1` and `fd 2` to an unlinked temporary file for the duration of the child run and discards the output on exit.
 
-## Resolver shim, staleness warnings, and `doctor` (PAN-1090 hosts)
+- Use **MCP `phonebook_use`** when you only need a side-effecting command or pass/fail exit code.
+- Use **CLI `phonebook use <key> -- <program> ...`** in a shell tool when you need to parse non-secret structured stdout from the child command.
 
-On hosts with the `~/infra-manager` layout, `scripts/install-phonebook.sh` also writes the `~/.local/bin/phonebook` resolver shim (env-override > cwd-aware worktree > canonical). The shim template of record is the heredoc in that script; the shim resolves paths at call time, so re-run the installer after main-branch updates to refresh it:
+---
+
+## Configuration Paths & Resolver Shim
+
+Default path resolution order (independent for manifest and doc):
+1. `--manifest` / `--phonebook` (`--doc` on `phonebook-mcp`)
+2. `PHONEBOOK_MANIFEST` / `PHONEBOOK_DOC`
+3. `./secrets-manifest.yaml` and `./docs/security/PHONEBOOK.md` if present in `cwd`
+4. `${XDG_CONFIG_HOME:-~/.config}/phonebook/{secrets-manifest.yaml,PHONEBOOK.md}`
+
+### Worktree Resolver Shim (`scripts/install-phonebook.sh`)
+
+On hosts with a `~/infra-manager` checkout (or when `PHONEBOOK_WRITE_SHIM=1` is set), `scripts/install-phonebook.sh` installs a call-time bash resolver shim at `~/.local/bin/phonebook` (`env-override > cwd-aware git worktree > canonical main checkout`) and passes provenance env vars (`PHONEBOOK_RESOLVE_LAYER`, `PHONEBOOK_RESOLVED_*`) surfaced by `phonebook doctor`.
+
+Refresh options:
+```bash
+bash scripts/install-phonebook.sh                       # full venv + console scripts + shim
+PHONEBOOK_SHIM_ONLY=1 bash scripts/install-phonebook.sh # refresh shim only (no pip/network)
+PHONEBOOK_WRITE_SHIM=0 bash scripts/install-phonebook.sh # portable symlink install (no shim)
+```
+
+---
+
+## Platform & Reader Scope
+
+Metadata commands (`find`, `where`, `list`, `coverage`, `doctor`) run on macOS and Linux with Python 3.11+. Secret consumption (`use` / `phonebook_use`) currently requires a manifest `locations[]` entry with `host: mac`, `role: source_of_truth`, and `format: rbw` (unlocked `rbw` agent) or `format: sops` (`sops` binary + `SOPS_AGE_KEY_FILE`).
+
+---
+
+## Tests
 
 ```bash
-bash "$HOME/phonebook/scripts/install-phonebook.sh"   # full install (venv + shim)
-PHONEBOOK_SHIM_ONLY=1 bash "$HOME/phonebook/scripts/install-phonebook.sh"   # shim refresh only (no pip, no network)
+pytest tools/phonebook/tests tools/phonebook/test_baseline_parse.py -v
 ```
-
-Two stderr-only safety nets (warnings never fail the command and never print secret material — comparisons use git object IDs, not contents):
-
-- **Stripped-vendor fallback.** If the resolved tools directory has no `phonebook/cli.py` (source-stripped vendor copy or unpopulated submodule), the shim falls back to the standalone source checkout at `$PHONEBOOK_FALLBACK_TOOLS` (default `~/phonebook/tools`) and prints a one-line notice. An explicit `PHONEBOOK_TOOLS` override is never second-guessed.
-- **Stale worktree warning.** When the cwd-aware layer selects a worktree's `secrets-manifest.yaml` / `docs/security/PHONEBOOK.md`, the shim compares the file's git blob at that worktree's HEAD with the main checkout's HEAD (`git rev-parse HEAD:<path>` in each) and flags the file as dirty when it differs from its own HEAD (`git hash-object`). Stale copies produce a loud `STALE ... set PHONEBOOK_MANIFEST=<canonical path> to pin` warning; stale worktree *code* makes the shim run the standalone checkout's copy instead (with a notice), so new verbs are never invisible behind an old snapshot.
-
-`phonebook doctor` is a value-free health report: which resolution layer picked the paths in use (shim provenance), freshness of the resolved manifest/doc vs the repo's main worktree (0 = current, uncommitted edits flagged `dirty`), manifest entries with no derivable source_of_truth (derivation rules: `vw_entry`→rbw, `sops`→sops), and whether the `secret-rotate` entry module imports (venv preferred; ok/broken, never a traceback). It reads metadata and git object IDs only — to consume a secret, use `phonebook use` as usual.
-
-## Linux portability scope
-
-The installed package, help, and metadata-only commands such as `list` and `find` can run on Linux with a supplied manifest. This change does **not** make secret retrieval portable: `phonebook use` still requires the existing manifest source-of-truth policy and its configured reader (currently Mac-hosted rbw/SOPS assumptions). It does not install rbw, configure vault access, or enable Linux secret injection. Do not infer that Linux installation alone authorizes or supports retrieval of secrets on that host.

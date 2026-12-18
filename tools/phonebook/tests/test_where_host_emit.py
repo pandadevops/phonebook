@@ -24,6 +24,8 @@ def _run(manifest, phonebook, *args):
 
 SSH_ENV_MANIFEST = """
 schema_version: 1
+host_aliases:
+  pi4: "192.168.0.241"
 secrets:
   - name: tg-bot-ponetepilas
     provider: {kind: manual}

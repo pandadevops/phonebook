@@ -1,10 +1,11 @@
 [project]
 name = "secret-rotator"
-version = "0.0.1"
-description = "Manifest-driven secret rotator (PAN-354). Phase 2 skeleton — no mutations yet."
+version = "0.2.0"
+description = "Manifest-driven supervised credential lifecycle and rotation engine."
 requires-python = ">=3.11"
+license = "Apache-2.0"
 authors = [
-    {name = "drmejia"},
+    {name = "pandadevops contributors"},
 ]
 dependencies = [
     "pydantic>=2.5,<3",
@@ -37,7 +38,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]

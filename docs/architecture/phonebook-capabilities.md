@@ -1,7 +1,7 @@
 # Phonebook capability map and delivery gaps
 
-**Scope:** standalone `/Users/d8vee/phonebook` project and its integration boundary with
-`infra-manager`. This is a source-code capability review, not a statement that every component is
+**Scope:** standalone `phonebook` repository and its integration boundary with
+consuming infrastructure repositories (such as an `infra-manager` deployment repo). This is a source-code capability review, not a statement that every component is
 deployed, enabled, or operational. “SOC 2 support” below means evidence-supporting controls only;
 it is not an audit opinion or certification.
 
