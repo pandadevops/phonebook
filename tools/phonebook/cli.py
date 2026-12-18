@@ -147,9 +147,35 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _detect_verb(tokens: list[str]) -> str | None:
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in ("--manifest", "--phonebook"):
+            i += 2
+            continue
+        if tok.startswith("--manifest=") or tok.startswith("--phonebook="):
+            i += 1
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        return tok
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    extra_rest: list[str] = []
+    if "--" in raw_argv:
+        dash_idx = raw_argv.index("--")
+        if _detect_verb(raw_argv[:dash_idx]) == "where":
+            extra_rest = raw_argv[dash_idx + 1:]
+            raw_argv = raw_argv[:dash_idx]
+    args = parser.parse_args(raw_argv)
+    if extra_rest:
+        args.rest = list(args.rest) + extra_rest
     rc = _check_xtrace()
     if rc:
         return rc

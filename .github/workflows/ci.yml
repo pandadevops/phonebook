@@ -48,6 +48,7 @@ jobs:
           /tmp/venv/bin/pip install -e "tools/leakguard[dev]"
           /tmp/venv/bin/pip install -e "tools/phonebook[dev,mcp]"
           /tmp/venv/bin/pip install -e "tools/rotator[dev]"
+          export PATH="/tmp/venv/bin:$PATH"
           /tmp/venv/bin/pytest tools/leakguard/tests tools/phonebook/tests tools/rotator/tests tests/ -q
 
   windows-wsl2:
@@ -63,4 +64,5 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq python3 python3-venv git
           python3 -m venv /tmp/wsl-venv
           /tmp/wsl-venv/bin/pip install -e ".[mcp,dev]"
+          export PATH="/tmp/wsl-venv/bin:$PATH"
           /tmp/wsl-venv/bin/pytest tools/leakguard/tests tools/phonebook/tests tools/rotator/tests tests/ -q

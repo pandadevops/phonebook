@@ -65,3 +65,16 @@ def test_missing_target_file_rejected(consumer: SopsConsumer, tmp_path: Path):
     c = Consumer(kind="sops", sops_path="secrets/missing.sops.yaml", sops_field="X")
     with pytest.raises(FileNotFoundError):
         consumer.apply(c, "newvalue", repo_root=tmp_path)
+
+
+def test_missing_sops_binary_raises_runtime_error(consumer: SopsConsumer, tmp_path: Path):
+    target = tmp_path / "secrets" / "x.sops.yaml"
+    target.parent.mkdir()
+    target.write_text("placeholder")
+    c = Consumer(kind="sops", sops_path="secrets/x.sops.yaml", sops_field="X")
+    with patch(
+        "secret_rotator.consumers.sops_consumer.subprocess.run",
+        side_effect=FileNotFoundError("sops"),
+    ):
+        with pytest.raises(RuntimeError, match="sops binary not on PATH"):
+            consumer.apply(c, "newvalue", repo_root=tmp_path)
