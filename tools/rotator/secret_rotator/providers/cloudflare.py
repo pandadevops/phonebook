@@ -123,17 +123,44 @@ class CloudflareProvider:
             path += f"/{token_id}"
         return f"{CF_API_BASE}{path}"
 
+    def _user_token_url(self, token_id: str | None = None) -> str:
+        path = "/user/tokens"
+        if token_id:
+            path += f"/{token_id}"
+        return f"{CF_API_BASE}{path}"
+
+    @staticmethod
+    def _is_account_auth_rejection(exc: RuntimeError, token: str) -> bool:
+        """True when an account-tokens endpoint rejected a non-cfat_ user token."""
+        if token.startswith("cfat_"):
+            return False
+        msg = str(exc)
+        return "→ 401:" in msg or "→ 403:" in msg
+
     def identity_probe(self, provider: Provider, current_value: str) -> str | None:
         """Return the upstream token ID for the currently stored token."""
-        if not provider.cf_account_id:
-            return None
-        resp = _http_json(
-            "GET",
-            f"{CF_API_BASE}/accounts/{provider.cf_account_id}/tokens/verify",
-            {"Authorization": f"Bearer {current_value}"},
-        )
-        result = resp.get("result") or {}
-        return result.get("id") if resp.get("success") else None
+        urls: list[str] = []
+        if provider.cf_account_id:
+            urls.append(f"{CF_API_BASE}/accounts/{provider.cf_account_id}/tokens/verify")
+        if not current_value.startswith("cfat_"):
+            urls.append(f"{CF_API_BASE}/user/tokens/verify")
+        for idx, url in enumerate(urls):
+            try:
+                resp = _http_json(
+                    "GET",
+                    url,
+                    {"Authorization": f"Bearer {current_value}"},
+                )
+            except RuntimeError as exc:
+                if idx + 1 < len(urls) and self._is_account_auth_rejection(exc, current_value):
+                    continue
+                if not provider.cf_account_id:
+                    return None
+                raise
+            result = resp.get("result") or {}
+            if resp.get("success") and result.get("id"):
+                return result.get("id")
+        return None
 
     def create_new_value(
         self,
@@ -148,12 +175,14 @@ class CloudflareProvider:
         if provider.min_validity_sec:
             expires_on = datetime.now(timezone.utc) + timedelta(seconds=provider.min_validity_sec)
             body["expires_on"] = expires_on.isoformat().replace("+00:00", "Z")
-        resp = _http_json(
-            "POST",
-            self._token_url(provider),
-            {"Authorization": f"Bearer {admin_key}", "Content-Type": "application/json"},
-            body,
-        )
+        headers = {"Authorization": f"Bearer {admin_key}", "Content-Type": "application/json"}
+        try:
+            resp = _http_json("POST", self._token_url(provider), headers, body)
+        except RuntimeError as exc:
+            if provider.cf_account_id and self._is_account_auth_rejection(exc, admin_key):
+                resp = _http_json("POST", self._user_token_url(), headers, body)
+            else:
+                raise
         if not resp.get("success"):
             errs = resp.get("errors") or []
             raise RuntimeError(f"CF create token failed: {errs}")
@@ -172,15 +201,26 @@ class CloudflareProvider:
         if not old_key_id:
             return None
         admin_key = _resolve_admin_key(provider)
+        headers = {"Authorization": f"Bearer {admin_key}"}
         try:
-            _http_json(
-                "DELETE",
-                self._token_url(provider, old_key_id),
-                {"Authorization": f"Bearer {admin_key}"},
-            )
-        except RuntimeError as e:
-            # Idempotent: 404 = already gone, treat as ok.
-            if "404" in str(e):
+            _http_json("DELETE", self._token_url(provider, old_key_id), headers)
+        except RuntimeError as exc:
+            if "404" in str(exc):
                 return None
+            if provider.cf_account_id and self._is_account_auth_rejection(exc, admin_key):
+                try:
+                    _http_json("DELETE", self._user_token_url(old_key_id), headers)
+                    return None
+                except RuntimeError as fallback_exc:
+                    if "404" in str(fallback_exc):
+                        return None
+                    raise
             raise
         return None
+
+    def rollback_new(
+        self,
+        provider: Provider,
+        new_key_id: str | None,
+    ) -> None:
+        return self.revoke_old(provider, new_key_id)
