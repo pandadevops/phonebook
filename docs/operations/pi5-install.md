@@ -1,20 +1,18 @@
-# Pi 5 install and update
+# Headless Linux & Raspberry Pi Read-Only Install
 
-The Pi 5 (`192.168.0.242`) runs `phonebook` from a git clone of this repo,
-installed into a per-user virtual environment. It is currently a **read-only**
-consumer: a GitLab deploy token with `read_repository` scope only.
+A headless Linux host or Raspberry Pi (such as a Pi 5 arm64 node) can install `phonebook` from a git clone into an isolated user virtual environment as a **read-only metadata consumer** or as an unattended rotation runner when explicitly provisioned with a local source-of-truth backend.
 
-## Layout on the Pi
+## Standard Layout
 
 | Path | Purpose |
 |---|---|
-| `~/src/phonebook` | git clone of this repo (branch `main`) |
-| `~/.local/share/phonebook/venv` | Python 3.14 virtualenv holding the installed modules |
-| `~/.local/bin/phonebook` | symlink into that venv |
-| `~/.config/phonebook/secrets-manifest.yaml` | manifest |
-| `~/.config/phonebook/PHONEBOOK.md` | phonebook document |
+| `~/src/phonebook` | Git clone of this repository (`main`) |
+| `~/.local/share/phonebook/venv` | Per-user Python 3.11+ virtualenv holding `leakguard`, `phonebook`, and `secret-rotator` |
+| `~/.local/bin/phonebook` | Symlink (or resolver shim) into that virtualenv |
+| `~/.config/phonebook/secrets-manifest.yaml` | Manifest metadata |
+| `~/.config/phonebook/PHONEBOOK.md` | Rendered value-free index |
 
-## Update procedure
+## Install & Update Procedure
 
 ```bash
 cd ~/src/phonebook
@@ -22,32 +20,23 @@ git pull --ff-only
 bash scripts/install-phonebook.sh
 ```
 
-Do not pass `PHONEBOOK_INSTALL_DIR`. The installer derives the checkout root
-from its own location, and it is the only thing that knows the module layout
-(`tools/<module>/`, installed in dependency order). Pointing it at a single
-module directory looks plausible and is wrong — the installer then looks for
-`tools/phonebook/tools/leakguard` and exits 1.
+Do not pass `PHONEBOOK_INSTALL_DIR` pointing at a single subdirectory: the installer derives the repository root automatically and installs `tools/leakguard`, `tools/phonebook`, and `tools/rotator` in dependency order.
 
-Then confirm:
+Verify from outside the checkout so defaults resolve through `~/.config/phonebook/`:
 
 ```bash
-cd /            # outside the clone, so defaults resolve via ~/.config
+cd /
 ~/.local/bin/phonebook list
+~/.local/bin/phonebook doctor
 ```
 
-## Credential
+## Read-Only Deploy Token Pattern
 
-Deploy token `pi5_phonebook_ro`, scope `read_repository`, expires 2027-09-30.
-It is stored in `~/.git-credentials` on the Pi. `credential.helper=store` is set
-**locally in the clone**, not globally — setting it globally on that host would
-change how every other repository there authenticates.
+For hosts that only consume this repository:
+- Issue a read-only deploy token (`read_repository` scope only) rather than an operator Personal Access Token.
+- Configure `git config --local credential.helper store` **locally inside the clone** rather than `--global`, so other repositories on the host keep their own authentication policies.
+- Pushes from the read-only clone are rejected by design (`HTTP 403`).
 
-Push is rejected with HTTP 403. That is the intended boundary: the Pi consumes
-this repo, it does not contribute to it.
+## Scope Reminder
 
-## Scope reminder
-
-This install provides metadata-only commands (`list`, `find`, `coverage`,
-`where`). `phonebook use` still requires the manifest source-of-truth policy
-and its configured reader, which is not set up on the Pi. No secret retrieval,
-rbw, or Vault integration is enabled there.
+A metadata-only install enables `list`, `find`, `coverage`, `where`, and `doctor`. Running `phonebook use` or live rotations on Linux requires an explicitly configured and unlocked source-of-truth backend on that host (`rbw` agent or `sops` + `age` identity).

@@ -1,7 +1,9 @@
 [project]
 name = "phonebook"
-version = "0.1.0"
+version = "0.2.0"
+description = "Value-free credential index, stdin injection CLI, and optional MCP server."
 requires-python = ">=3.11"
+license = "Apache-2.0"
 # leakguard is the bottom layer and is a hard runtime dependency: phonebook.redact
 # re-exports leakguard.redact, so the import fails without it. Install with
 # `-e tools/leakguard` alongside this package, or via scripts/install-phonebook.sh.
@@ -16,9 +18,9 @@ phonebook = "phonebook.cli:main"
 phonebook-mcp = "phonebook.mcp_server:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["phonebook"]
+packages = ["phonebook", "phonebook.backends"]
 package-dir = {"phonebook" = "."}

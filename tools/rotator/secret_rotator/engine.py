@@ -65,17 +65,24 @@ class RotationEngine:
         manifest_path: Path,
         state_dir: Path,
         dry_run: bool = False,
+        no_git: bool = False,
     ) -> None:
         self.manifest = manifest
         self.manifest_path = manifest_path
         self.repo_root = manifest_path.parent
         self.state_dir = state_dir
         self.dry_run = dry_run
+        self.no_git = no_git
 
-    def rotate(self, name: str, resume: bool = False) -> State:
+    def rotate(self, name: str, resume: bool = False, if_due: bool = False) -> State:
         secret = self.manifest.by_name(name)
         if secret is None:
             raise EngineError(f"secret '{name}' not in manifest")
+
+        if if_due and secret.status() not in ("overdue", "never"):
+            log.info("secret '%s' status=%s (not due) — skipping (--if-due)", name, secret.status())
+            existing = load_state(self.state_dir, name)
+            return existing or State(secret_name=name, step="done", started_at=utc_now_iso())
 
         # Every secret MUST carry a rotation_log consumer with log_file populated
         # so partial / failed runs still leave an audit trail. Silent skip is what
@@ -546,6 +553,8 @@ class RotationEngine:
         """Collect the rotation's credential-doc paths and hand them to the
         new-branch+MR commit flow. NEVER raises — wraps gitflow defensively
         so a git fault cannot fail an already-completed rotation."""
+        if self.no_git:
+            return
         paths = [self.manifest_path]
         for c in secret.consumers:
             if c.kind == "rotation_log" and c.log_file:

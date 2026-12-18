@@ -73,10 +73,33 @@ def test_location_accepts_awayserver01_host():
 def test_location_still_rejects_unknown_host():
     with pytest.raises(ValidationError, match="host"):
         Location(
-            host="not-a-real-host",  # type: ignore[arg-type]
+            host="Invalid Host!",  # type: ignore[arg-type]
             format="rbw",
             role="source_of_truth",
             vault_item="x",
+        )
+
+
+def test_manifest_allowed_hosts_rejects_unlisted_host():
+    with pytest.raises(ValidationError, match="allowed_hosts"):
+        Manifest(
+            schema_version=2,
+            allowed_hosts=["mac", "pi5"],
+            secrets=[
+                Secret(
+                    name="demo-s",
+                    provider=Provider(kind="manual"),
+                    consumers=[Consumer(kind="manual")],
+                    locations=[
+                        Location(
+                            host="unknown-box",
+                            format="rbw",
+                            role="source_of_truth",
+                            vault_item="demo",
+                        )
+                    ],
+                )
+            ],
         )
 
 

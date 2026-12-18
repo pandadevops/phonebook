@@ -9,7 +9,7 @@ Phonebook is the authority for mapping credential concepts to manifest entries a
 
 ## Choose the interface
 
-Prefer the `phonebook` MCP tools when available: `phonebook_find`, `phonebook_where`, `phonebook_list`, `phonebook_coverage`, `phonebook_doctor`, and `phonebook_use`. If the MCP server is unavailable, use the installed `phonebook` CLI with the equivalent verbs. Do not guess canonical key names or parse manifest files yourself.
+In shell-capable coding agents and TUIs (Antigravity, Claude Code, Codex, OpenCode, Cursor, Cline), prefer the installed `phonebook` CLI (`phonebook find`, `phonebook where`, `phonebook list`, `phonebook coverage`, `phonebook doctor`, `phonebook use`)—it avoids MCP stdio output-discard constraints and works identically across all harnesses. In sandboxed or no-shell environments where `phonebook` MCP tools are mounted (`phonebook_find`, `phonebook_where`, `phonebook_list`, `phonebook_coverage`, `phonebook_doctor`, `phonebook_use`), use the MCP tools instead. Do not guess canonical key names or parse manifest files yourself.
 
 ## Find and inspect
 

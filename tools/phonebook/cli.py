@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """phonebook helper CLI — verb-allowlist, value-free, D4-invariant-aware."""
 from __future__ import annotations  # PEP 604 `X | Y` compat for Apple Python 3.9
 import argparse
@@ -5,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-ALLOWED_VERBS = ("use", "where", "list", "coverage", "find", "doctor")
+ALLOWED_VERBS = ("use", "where", "list", "coverage", "find", "doctor", "init", "hook", "integrate", "reconcile")
 REJECTED_VERBS = {"show", "get", "cat", "dump", "print", "export", "fetch", "read"}
 
 EXIT_OK = 0
@@ -96,22 +97,51 @@ def build_parser() -> argparse.ArgumentParser:
     p_where.add_argument("name")
     p_where.add_argument("--host", default=None,
                          help="emit a ready-to-run leak-free consume incantation for this host")
+    p_where.add_argument("--json", action="store_true", dest="json_out", help="emit structured JSON")
     p_where.add_argument("rest", nargs="*",
                          help="optional: -- <cmd> [args...] to inline into the incantation")
     p_list = sub.add_parser("list", allow_abbrev=False, add_help=False, help="list manifest names")
     p_list.add_argument("-h", "--help", action="help", help="display usage message and exit")
     p_list.add_argument("--host", default=None)
+    p_list.add_argument("--json", action="store_true", dest="json_out", help="emit structured JSON")
     p_coverage = sub.add_parser("coverage", allow_abbrev=False, add_help=False,
                                 help="env-var-vs-manifest scan")
     p_coverage.add_argument("-h", "--help", action="help", help="display usage message and exit")
+    p_coverage.add_argument("--json", action="store_true", dest="json_out", help="emit structured JSON")
     p_find = sub.add_parser("find", allow_abbrev=False, add_help=False,
                             help="fuzzy-match a mental name to canonical key(s) (no values)")
     p_find.add_argument("-h", "--help", action="help", help="display usage message and exit")
     p_find.add_argument("term")
+    p_find.add_argument("--json", action="store_true", dest="json_out", help="emit structured JSON")
     p_doctor = sub.add_parser("doctor", allow_abbrev=False, add_help=False,
                               help="value-free health report: resolution layer, manifest "
                                    "freshness vs main, SoT gaps, toolchain import check")
     p_doctor.add_argument("-h", "--help", action="help", help="display usage message and exit")
+    p_doctor.add_argument("--json", action="store_true", dest="json_out", help="emit structured JSON")
+
+    p_init = sub.add_parser("init", allow_abbrev=False, add_help=False,
+                            help="scaffold ~/.config/phonebook starter config and manifest")
+    p_init.add_argument("-h", "--help", action="help", help="display usage message and exit")
+    p_init.add_argument("--dir", type=Path, default=None, dest="target_dir")
+
+    p_hook = sub.add_parser("hook", allow_abbrev=False, add_help=False,
+                            help="universal stdin-JSON PreToolUse/PostToolUse hook adapter")
+    p_hook.add_argument("-h", "--help", action="help", help="display usage message and exit")
+    p_hook.add_argument("phase", choices=["pre-tool", "post-tool"])
+
+    p_integrate = sub.add_parser("integrate", allow_abbrev=False, add_help=False,
+                                 help="install SKILL.md (and optional hooks/MCP) into agent TUIs")
+    p_integrate.add_argument("-h", "--help", action="help", help="display usage message and exit")
+    p_integrate.add_argument("--target", default="all", choices=["all", "universal", "agy", "claude", "opencode", "codex"])
+    p_integrate.add_argument("--with-hooks", action="store_true")
+    p_integrate.add_argument("--with-mcp", action="store_true")
+    p_integrate.add_argument("--dry-run", action="store_true")
+
+    p_reconcile = sub.add_parser("reconcile", allow_abbrev=False, add_help=False,
+                                 help="pull-reconcile local host state against SoT generation metadata")
+    p_reconcile.add_argument("-h", "--help", action="help", help="display usage message and exit")
+    p_reconcile.add_argument("--host", default=None)
+    p_reconcile.add_argument("--dry-run", action="store_true")
     return parser
 
 
@@ -126,22 +156,39 @@ def main(argv: list[str] | None = None) -> int:
         return rc
     if args.verb == "list":
         from phonebook.resolve import cmd_list
-        return cmd_list(args.manifest, args.host)
+        return cmd_list(args.manifest, args.host, json_out=args.json_out)
     if args.verb == "where":
         from phonebook.resolve import cmd_where
-        return cmd_where(args.manifest, args.name, args.host, args.rest)
+        return cmd_where(args.manifest, args.name, args.host, args.rest, json_out=args.json_out)
     if args.verb == "use":
         from phonebook.resolve import cmd_use
         return cmd_use(args.manifest, args.name, args.rest)
     if args.verb == "coverage":
         from phonebook.resolve import cmd_coverage
-        return cmd_coverage(args.manifest)
+        return cmd_coverage(args.manifest, json_out=args.json_out)
     if args.verb == "find":
         from phonebook.resolve import cmd_find
-        return cmd_find(args.manifest, args.term)
+        return cmd_find(args.manifest, args.term, json_out=args.json_out)
     if args.verb == "doctor":
         from phonebook.resolve import cmd_doctor
-        return cmd_doctor(args.manifest, args.phonebook)
+        return cmd_doctor(args.manifest, args.phonebook, json_out=args.json_out)
+    if args.verb == "init":
+        from phonebook.resolve import cmd_init
+        return cmd_init(args.target_dir)
+    if args.verb == "hook":
+        from phonebook.interop import cmd_hook
+        return cmd_hook(args.phase)
+    if args.verb == "integrate":
+        from phonebook.interop import cmd_integrate
+        return cmd_integrate(
+            args.target,
+            with_hooks=args.with_hooks,
+            with_mcp=args.with_mcp,
+            dry_run=args.dry_run,
+        )
+    if args.verb == "reconcile":
+        from phonebook.interop import cmd_reconcile
+        return cmd_reconcile(args.manifest, args.host, dry_run=args.dry_run)
     return EXIT_GENERIC
 
 

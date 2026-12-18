@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=../schemas/secrets-manifest.schema.json
+# Example 2: Team repository using SOPS + age at rest and pushing rotated tokens to GitLab CI & Cloudflare.
+schema_version: 2
+
+secrets:
+  - name: cf-dns-deploy-token
+    owner: platform-team
+    classification: infra-admin
+    provider:
+      kind: saas-cloudflare
+      admin_key_ref: vw://cloudflare-token-admin
+      key_name: cf-dns-deploy-token
+      policy_template: policies/cf-zone-dns-edit.json
+    locations:
+      - host: mac
+        format: sops
+        role: source_of_truth
+        path: secrets/cloudflare.sops.yaml
+        key: cf_dns_deploy_token
+      - host: ci
+        format: gitlab_ci_var
+        role: consumer
+    consumers:
+      - kind: sops
+        sops_path: secrets/cloudflare.sops.yaml
+        sops_field: cf_dns_deploy_token
+      - kind: gitlab-ci-var
+        gitlab_project_id: 42
+        gitlab_var_key: CLOUDFLARE_API_TOKEN
+        token_ref: vw://gitlab-ci-variable-admin
+        verify:
+          kind: cf-token-verify
+      - kind: rotation_log
+        log_path: docs/security/rotation-events.md
+    rotation:
+      cadence_days: 90

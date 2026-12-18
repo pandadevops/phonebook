@@ -12,67 +12,113 @@ import yaml
 from phonebook.cli import EXIT_OK, EXIT_NOT_FOUND
 
 
+def _load_manifest_data(manifest_path: Path) -> dict:
+    return yaml.safe_load(manifest_path.read_text()) or {}
+
+
 def _load_secrets(manifest_path: Path) -> list[dict]:
-    data = yaml.safe_load(manifest_path.read_text()) or {}
-    return data.get("secrets") or []
+    return _load_manifest_data(manifest_path).get("secrets") or []
 
 
-def cmd_list(manifest_path: Path, host_filter: str | None) -> int:
+def _load_host_aliases(manifest_path: Path | None = None) -> dict[str, str]:
+    """Load friendly host aliases from manifest `host_aliases` + optional config.toml."""
+    aliases: dict[str, str] = {}
+    cfg_path = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "phonebook" / "config.toml"
+    if cfg_path.is_file():
+        try:
+            import tomllib
+
+            cfg = tomllib.loads(cfg_path.read_text())
+            for k, v in (cfg.get("host_aliases") or {}).items():
+                aliases[str(k).lower()] = str(v)
+        except Exception:
+            pass
+    if manifest_path is not None and manifest_path.is_file():
+        try:
+            data = _load_manifest_data(manifest_path)
+            for k, v in (data.get("host_aliases") or {}).items():
+                aliases[str(k).lower()] = str(v)
+        except Exception:
+            pass
+    return aliases
+
+
+def _emit_json(ok: bool, exit_code: int, data: object, warnings: list[str] | None = None) -> None:
+    from leakguard.redact import redact
+
+    payload = {
+        "schema_version": 1,
+        "ok": ok,
+        "exit_code": exit_code,
+        "data": data,
+        "warnings": warnings or [],
+    }
+    print(redact(json.dumps(payload, indent=2)))
+
+
+def cmd_list(manifest_path: Path, host_filter: str | None, *, json_out: bool = False) -> int:
     secrets = _load_secrets(manifest_path)
+    rows = []
     for s in secrets:
         hosts = sorted({l.get("host") for l in s.get("locations", []) if l.get("host")})
         if host_filter and host_filter not in hosts:
             continue
-        print(f"{s['name']} [{', '.join(hosts) or '—'}]")
+        rows.append({"name": s["name"], "hosts": hosts})
+        if not json_out:
+            print(f"{s['name']} [{', '.join(hosts) or '—'}]")
+    if json_out:
+        _emit_json(True, EXIT_OK, {"secrets": rows})
     return EXIT_OK
 
 
-# Friendly host aliases → the host substring as it appears in consumers[].host.
-# Kept minimal + in-code on purpose; extend as the fleet changes.
-HOST_ALIASES = {
-    "atlas": "192.168.0.243",
-    "pi5": "192.168.0.242",
-    "pi4": "192.168.0.241",
-    "mediaserver": "192.168.0.241",
-    "vm2": "150.136.179.113",
-    "oci-vm2": "150.136.179.113",
-    "gcp": "35.237.247.204",
-    "wan-watchdog": "35.237.247.204",
-    "artemis": "d8vee-mini",
-}
-# Beta scope: only ssh_env consumers carry a sourceable remote env file
-# (host/ssh_key/env_path/env_var). Other kinds store the secret elsewhere
-# (sqlite row, n8n store, CI var) — no in-place `set -a && . file` recipe.
+# Host aliases are configured via manifest `host_aliases` or ~/.config/phonebook/config.toml.
+HOST_ALIASES: dict[str, str] = {}
 SUPPORTED_INPLACE_KINDS = {"ssh_env"}
 
 
-def _host_matches(consumer_host: str | None, requested: str) -> bool:
+def _host_matches(
+    consumer_host: str | None, requested: str, aliases: dict[str, str] | None = None
+) -> bool:
     if not consumer_host:
         return False
     ch = consumer_host.lower()
     req = requested.lower()
     if req in ch:
         return True
-    alias = HOST_ALIASES.get(req)
+    merged = {**HOST_ALIASES, **(aliases or {})}
+    alias = merged.get(req)
     return bool(alias and alias.lower() in ch)
 
 
 def cmd_where(manifest_path: Path, name: str, host: str | None = None,
-              rest: list[str] | None = None) -> int:
+              rest: list[str] | None = None, *, json_out: bool = False) -> int:
     import sys
     secrets = _load_secrets(manifest_path)
     secret = next((s for s in secrets if s["name"] == name), None)
     if secret is None:
-        print(f"ERROR: {name} not in manifest", file=sys.stderr)
+        msg = f"ERROR: {name} not in manifest"
+        if json_out:
+            _emit_json(False, EXIT_NOT_FOUND, {"error": msg})
+        else:
+            print(msg, file=sys.stderr)
         return EXIT_NOT_FOUND
     if not host:
-        for l in secret.get("locations", []):
-            print(f"host={l.get('host')} format={l.get('format')} role={l.get('role')}")
+        locs = [
+            {"host": l.get("host"), "format": l.get("format"), "role": l.get("role")}
+            for l in secret.get("locations", [])
+        ]
+        if json_out:
+            _emit_json(True, EXIT_OK, {"name": name, "locations": locs})
+        else:
+            for l in locs:
+                print(f"host={l['host']} format={l['format']} role={l['role']}")
         return EXIT_OK
-    return _emit_inplace(secret, name, host, rest or [])
+    aliases = _load_host_aliases(manifest_path)
+    return _emit_inplace(secret, name, host, rest or [], aliases=aliases, json_out=json_out)
 
 
-def _emit_inplace(secret: dict, name: str, host: str, rest: list[str]) -> int:
+def _emit_inplace(secret: dict, name: str, host: str, rest: list[str],
+                  *, aliases: dict[str, str] | None = None, json_out: bool = False) -> int:
     """Emit a leak-free in-place consume incantation built from consumers[].
     Reads NO secret value — pure metadata → template. Fails loud (never
     silent-empty) so the caller can't mistake 'no recipe' for 'no secret'."""
@@ -80,20 +126,27 @@ def _emit_inplace(secret: dict, name: str, host: str, rest: list[str]) -> int:
     from phonebook.cli import EXIT_OK, EXIT_NOT_FOUND, EXIT_GENERIC
 
     consumers = secret.get("consumers", []) or []
-    matches = [c for c in consumers if _host_matches(c.get("host"), host)]
+    matches = [c for c in consumers if _host_matches(c.get("host"), host, aliases=aliases)]
     if not matches:
         known = sorted({c.get("host") for c in consumers if c.get("host")})
-        print(f"ERROR: no consumer of '{name}' on host '{host}'. "
-              f"Known consumer hosts: {', '.join(known) or '(none)'}", file=sys.stderr)
+        msg = (f"ERROR: no consumer of '{name}' on host '{host}'. "
+               f"Known consumer hosts: {', '.join(known) or '(none)'}")
+        if json_out:
+            _emit_json(False, EXIT_NOT_FOUND, {"error": msg})
+        else:
+            print(msg, file=sys.stderr)
         return EXIT_NOT_FOUND
 
     inplace = [c for c in matches if c.get("kind") in SUPPORTED_INPLACE_KINDS]
     if not inplace:
         kinds = sorted({c.get("kind") for c in matches})
-        print(f"ERROR: '{name}' on '{host}' has no in-place env recipe — "
-              f"consumer kind(s): {', '.join(kinds)}. These store the secret outside a "
-              f"sourceable env file. Run `secret-rotate show {name}` for details.",
-              file=sys.stderr)
+        msg = (f"ERROR: '{name}' on '{host}' has no in-place env recipe — "
+               f"consumer kind(s): {', '.join(kinds)}. These store the secret outside a "
+               f"sourceable env file. Run `secret-rotate show {name}` for details.")
+        if json_out:
+            _emit_json(False, EXIT_GENERIC, {"error": msg})
+        else:
+            print(msg, file=sys.stderr)
         return EXIT_GENERIC
 
     c = inplace[0]
@@ -103,10 +156,22 @@ def _emit_inplace(secret: dict, name: str, host: str, rest: list[str]) -> int:
     ssh_flags = f"-i {c['ssh_key']} " if c.get("ssh_key") else ""
     env_path = c.get("env_path")
     env_var = c.get("env_var")
+    cmd_str = f"ssh {ssh_flags}{ch} 'set -a && . {env_path}; {user_cmd}'"
+
+    if json_out:
+        _emit_json(True, EXIT_OK, {
+            "name": name,
+            "host": ch,
+            "env_var": env_var,
+            "env_path": env_path,
+            "command": cmd_str,
+            "verify_command": f"secret-rotate verify {name}" if c.get("verify") else None,
+        })
+        return EXIT_OK
 
     print(f"# consume — runs your cmd on {ch} with the DEPLOYED env loaded in-process")
     print(f"#   ({env_var} stays on the remote; never printed / argv / transcript)")
-    print(f"ssh {ssh_flags}{ch} 'set -a && . {env_path}; {user_cmd}'")
+    print(cmd_str)
     if c.get("verify"):
         print(f"# verify (SEPARATE — do not fold into consume): check the DEPLOYED {env_var}")
         print(f"#   secret-rotate verify {name}")
@@ -136,14 +201,20 @@ def cmd_use(manifest_path: Path, name: str, rest: list[str],
         print(f"  → wrong key name? try: phonebook find {name}", file=sys.stderr)
         return EXIT_NOT_FOUND
 
-    sot = next((l for l in secret.get("locations", [])
-                if l.get("host") == "mac"
-                and l.get("format") in {"rbw", "sops"}
-                and l.get("role") == "source_of_truth"), None)
+    local_host = os.environ.get("PHONEBOOK_LOCAL_HOST")
+    sot_candidates = [
+        l for l in secret.get("locations", [])
+        if l.get("format") in {"rbw", "sops"}
+        and l.get("role") == "source_of_truth"
+        and (not local_host or l.get("host") == local_host)
+    ]
+    sot = next((l for l in sot_candidates if l.get("host") == (local_host or "mac")), None)
+    if sot is None and sot_candidates:
+        sot = sot_candidates[0]
     if sot is None:
         print(
-            f"ERROR: {name} has no source_of_truth on Mac.\n"
-            f"Capture: pin | EDITOR='cp /dev/stdin' rbw add '{name}' && rbw sync\n"
+            f"ERROR: {name} has no source_of_truth (rbw|sops).\n"
+            f"Capture: secret-rotate capture '{name}'\n"
             f"Then declare locations[] SoT for {name} in secrets-manifest.yaml",
             file=sys.stderr,
         )
@@ -184,14 +255,21 @@ def cmd_use(manifest_path: Path, name: str, rest: list[str],
 
 def _log_lookup(name: str, fmt: str, exit_code: int) -> None:
     """Append cwd/key/format/exit_code to lookup log. NEVER logs value."""
-    import os
     from datetime import datetime, UTC
-    log_dir = Path.home() / ".claude" / "logs"
-    try:
-        log_dir.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return
-    log_path = log_dir / "phonebook-lookups.log"
+    from phonebook._platform import state_dir
+
+    override = os.environ.get("PHONEBOOK_LOOKUP_LOG")
+    if override:
+        log_path = Path(override).expanduser()
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return
+    else:
+        try:
+            log_path = state_dir("phonebook") / "lookups.log"
+        except OSError:
+            return
     ts = datetime.now(UTC).isoformat(timespec="seconds")
     cwd = os.getcwd()
     line = f"{ts} cwd={cwd} key={name} format={fmt} hit=true exit_code={exit_code}\n"
@@ -316,7 +394,7 @@ def _record_semantic_event(event: dict) -> None:
         pass
 
 
-def cmd_find(manifest_path: Path, term: str) -> int:
+def cmd_find(manifest_path: Path, term: str, *, json_out: bool = False) -> int:
     import sys
     from phonebook.cli import EXIT_OK, EXIT_NOT_FOUND
     secrets = _load_secrets(manifest_path)
@@ -340,14 +418,24 @@ def cmd_find(manifest_path: Path, term: str) -> int:
             hits = [(semantic_name, next((hosts for name, hosts in hits if name == semantic_name),
                                           next((_candidate_metadata(s)["hosts"] for s in secrets if s.get("name") == semantic_name), [])))]
     if not hits:
-        print(f"no manifest key matches '{term}' (try a broader term)", file=sys.stderr)
+        msg = f"no manifest key matches '{term}' (try a broader term)"
+        if json_out:
+            _emit_json(False, EXIT_NOT_FOUND, {"term": term, "matches": [], "error": msg})
+        else:
+            print(msg, file=sys.stderr)
         return EXIT_NOT_FOUND
+    if json_out:
+        _emit_json(True, EXIT_OK, {
+            "term": term,
+            "matches": [{"name": n, "hosts": h} for n, h in hits],
+        })
+        return EXIT_OK
     for name, hosts in hits:
         print(f"{name}\t[{', '.join(hosts) or '—'}]")
     return EXIT_OK
 
 
-def cmd_coverage(manifest_path: Path) -> int:
+def cmd_coverage(manifest_path: Path, *, json_out: bool = False) -> int:
     import re
     from glob import glob
     from phonebook.cli import EXIT_OK
@@ -355,7 +443,7 @@ def cmd_coverage(manifest_path: Path) -> int:
     known_vars = {l.get("var") for s in secrets for l in s.get("locations", []) if l.get("var")}
     repo_root = manifest_path.parent
     patterns = [".env*", "*.envrc", "compose*.yml", "secrets-manifest.yaml", "*.env.example"]
-    miss = 0
+    misses = []
     for pat in patterns:
         for fpath in glob(str(repo_root / "**" / pat), recursive=True):
             if any(skip in fpath for skip in ("/.git/", "/node_modules/", "/.venv/", "/__pycache__/")):
@@ -367,9 +455,13 @@ def cmd_coverage(manifest_path: Path) -> int:
                     continue
                 if var in {"PATH", "HOME", "USER", "SHELL", "LANG", "TZ", "PWD", "TERM", "DISPLAY"}:
                     continue
-                print(f"[PHONEBOOK-MISS] {var} in {fpath}")
-                miss += 1
-    print(f"\nsummary: misses={miss}")
+                misses.append({"var": var, "path": fpath})
+                if not json_out:
+                    print(f"[PHONEBOOK-MISS] {var} in {fpath}")
+    if json_out:
+        _emit_json(True, EXIT_OK, {"misses_count": len(misses), "misses": misses})
+    else:
+        print(f"\nsummary: misses={len(misses)}")
     return EXIT_OK
 
 
@@ -454,11 +546,13 @@ def _git_freshness(path: Path) -> dict:
 
 
 def _has_derivable_sot(secret: dict) -> bool:
-    """Mirror secret_rotator's derivation rules (spec §6 R1, D4 invariant):
-    a Location with host=mac + role=source_of_truth + format rbw|sops, or a
+    """Mirror secret_rotator's derivation rules:
+    a Location with role=source_of_truth + format rbw|sops, or a
     consumer that mechanically derives one: vw_entry→rbw, sops→sops."""
+    local_host = os.environ.get("PHONEBOOK_LOCAL_HOST")
     for l in secret.get("locations", []) or []:
-        if (l.get("host") == "mac" and l.get("role") == "source_of_truth"
+        if ((not local_host or l.get("host") == local_host)
+                and l.get("role") == "source_of_truth"
                 and l.get("format") in {"rbw", "sops"}):
             return True
     for c in secret.get("consumers", []) or []:
@@ -492,8 +586,11 @@ def _toolchain_report(tools_hint: str | None) -> list[str]:
         if rotator.is_dir():
             prev = env.get("PYTHONPATH", "")
             env["PYTHONPATH"] = os.pathsep.join([str(tools_root), str(rotator)] + ([prev] if prev else []))
+    probe_cmd = [py, "-c", "import secret_rotator.cli"]
+    if not venv_py.exists() and tools_hint and not (Path(tools_hint) / "rotator").is_dir():
+        probe_cmd = [py, "-S", "-c", "import secret_rotator.cli"]
     try:
-        r = subprocess.run([py, "-c", "import secret_rotator.cli"], env=env,
+        r = subprocess.run(probe_cmd, env=env,
                            capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
         lines.append(f"secret-rotate import: broken ({py}) — {type(exc).__name__}")
@@ -539,17 +636,62 @@ def _resolution_report(manifest_path: Path, phonebook_path: Path) -> list[str]:
     return lines
 
 
-def cmd_doctor(manifest_path: Path, phonebook_path: Path) -> int:
+def cmd_doctor(manifest_path: Path, phonebook_path: Path, *, json_out: bool = False) -> int:
     """Value-free health report. Reads metadata + git object IDs only; never
     touches a secret value, never runs a secret reader, never prints one."""
     from phonebook.cli import EXIT_OK
-    print("phonebook doctor (value-free — metadata and git object IDs only)")
+    from phonebook.backends import get_backend, list_backends
 
-    for line in _resolution_report(manifest_path, phonebook_path):
+    res_lines = _resolution_report(manifest_path, phonebook_path)
+    freshness_rows: dict[str, dict] = {}
+    any_behind = False
+    for label, path in (("secrets-manifest.yaml", manifest_path),
+                        ("docs/security/PHONEBOOK.md", phonebook_path)):
+        f = _git_freshness(Path(path).expanduser())
+        freshness_rows[label] = {
+            k: (str(v) if isinstance(v, Path) else v) for k, v in f.items()
+        }
+        if f["status"] == "behind":
+            any_behind = True
+
+    manifest_unreadable: str | None = None
+    try:
+        secrets = _load_secrets(Path(manifest_path).expanduser())
+    except OSError as exc:
+        manifest_unreadable = type(exc).__name__
+        secrets = []
+    gaps = [str(s.get("name", "?")) for s in secrets if not _has_derivable_sot(s)]
+    tools_hint = os.environ.get("PHONEBOOK_TOOLS") or os.environ.get("PHONEBOOK_RESOLVED_TOOLS")
+    tc_lines = _toolchain_report(tools_hint)
+    backends_status = {}
+    for bname in list_backends():
+        try:
+            st = get_backend(bname).probe()
+            backends_status[bname] = {
+                "available": st.available,
+                "unlocked": st.unlocked,
+                "detail": st.detail,
+            }
+        except Exception as exc:
+            backends_status[bname] = {"available": False, "unlocked": False, "detail": type(exc).__name__}
+
+    if json_out:
+        _emit_json(True, EXIT_OK, {
+            "resolution": res_lines,
+            "freshness": freshness_rows,
+            "entries": len(secrets),
+            "derivable_sot": len(secrets) - len(gaps),
+            "gaps": gaps,
+            "toolchain": tc_lines,
+            "backends": backends_status,
+        })
+        return EXIT_OK
+
+    print("phonebook doctor (value-free — metadata and git object IDs only)")
+    for line in res_lines:
         print(line)
 
     print("freshness (resolved checkout vs its repo's main worktree):")
-    any_behind = False
     for label, path in (("secrets-manifest.yaml", manifest_path),
                         ("docs/security/PHONEBOOK.md", phonebook_path)):
         f = _git_freshness(Path(path).expanduser())
@@ -563,7 +705,6 @@ def cmd_doctor(manifest_path: Path, phonebook_path: Path) -> int:
         elif f["status"] == "current":
             bits.append(f"current (0 behind; blob {f['wt_blob'] or 'n/a'} = main {f['main_blob'] or 'n/a'})")
         elif f["status"] == "behind":
-            any_behind = True
             n = f["behind"]
             count = f"{n} commit(s)" if n is not None else "unavailable count"
             last = f"; last sync {f['last']}" if f["last"] else ""
@@ -578,18 +719,48 @@ def cmd_doctor(manifest_path: Path, phonebook_path: Path) -> int:
                   f"(and PHONEBOOK_DOC={main / 'docs' / 'security' / 'PHONEBOOK.md'}) to pin canonical")
 
     print("manifest source_of_truth gaps (derivation rules: vw_entry→rbw, sops→sops):")
-    try:
-        secrets = _load_secrets(Path(manifest_path).expanduser())
-    except OSError as exc:
-        print(f"  manifest unreadable: {type(exc).__name__}")
-        secrets = []
-    gaps = [str(s.get("name", "?")) for s in secrets if not _has_derivable_sot(s)]
+    if manifest_unreadable:
+        print(f"  manifest unreadable: {manifest_unreadable}")
     print(f"  entries: {len(secrets)}  derivable SoT: {len(secrets) - len(gaps)}  GAP: {len(gaps)}")
     for name in gaps:
         print(f"  gap: {name}")
 
-    tools_hint = os.environ.get("PHONEBOOK_TOOLS") or os.environ.get("PHONEBOOK_RESOLVED_TOOLS")
     print("toolchain:")
-    for line in _toolchain_report(tools_hint):
+    for line in tc_lines:
         print(line)
+    print("backends:")
+    for bname, info in backends_status.items():
+        print(f"  {bname}: available={'yes' if info['available'] else 'no'} unlocked={'yes' if info['unlocked'] else 'no'} ({info['detail']})")
     return EXIT_OK
+
+
+def cmd_init(target_dir: Path | None = None) -> int:
+    """Scaffold starter ~/.config/phonebook/{config.toml,secrets-manifest.yaml,PHONEBOOK.md}."""
+    from phonebook._platform import config_dir
+    from phonebook.cli import EXIT_OK
+
+    cfg_dir = (target_dir or config_dir("phonebook")).expanduser()
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    cfg_file = cfg_dir / "config.toml"
+    manifest_file = cfg_dir / "secrets-manifest.yaml"
+    doc_file = cfg_dir / "PHONEBOOK.md"
+
+    if not cfg_file.exists():
+        cfg_file.write_text(
+            'default_backend = "rbw"\n'
+            'local_host = "mac"\n'
+            '\n'
+            '[host_aliases]\n'
+            '# app01 = "deploy@app01.example.internal"\n'
+        )
+        print(f"created {cfg_file}")
+    if not manifest_file.exists():
+        manifest_file.write_text(
+            "schema_version: 2\n"
+            "secrets: []\n"
+        )
+        print(f"created {manifest_file}")
+    if not doc_file.exists():
+        doc_file.write_text("# PHONEBOOK\n\nGenerated value-free credential index.\n")
+        print(f"created {doc_file}")
+    return cmd_doctor(manifest_file, doc_file)

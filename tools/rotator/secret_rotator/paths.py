@@ -1,18 +1,8 @@
-"""Repo-anchored path resolution — one definition, two callers.
-
-`cli.py` and `manifest_manager.py` both need to locate `secrets-manifest.yaml`.
-Each carried its own copy of the same upward walk, which is the drift shape this
-repo keeps paying for: two authoritative-looking copies of one rule, free to
-diverge, with no test that notices when they do. `manifest_manager` cannot import
-from `cli` (cli imports `manifest_app` from `manifest_manager`), so the shared
-home has to be a neutral module rather than a re-export.
-
-The walk is deliberately per-checkout, not per-repo: a linked git worktree keeps
-its own `secrets-manifest.yaml` at its own root, and a rotation run inside one
-must read that copy, not the main checkout's.
-"""
+# SPDX-License-Identifier: Apache-2.0
+"""Manifest path resolution — explicit > PHONEBOOK_MANIFEST > cwd walk > XDG config."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -28,7 +18,7 @@ DEFAULT_LOG_FILE = "docs/security/rotation-events.md"
 
 
 class ManifestNotFound(FileNotFoundError):
-    """No `secrets-manifest.yaml` in the invocation directory or any parent.
+    """No `secrets-manifest.yaml` in the invocation directory, parents, or XDG config.
 
     Subclasses `FileNotFoundError` so the pre-existing `except FileNotFoundError`
     handlers in `cli.py` keep catching it.
@@ -38,21 +28,29 @@ class ManifestNotFound(FileNotFoundError):
 def find_manifest_path(explicit: Optional[Path] = None) -> Path:
     """Locate `secrets-manifest.yaml`.
 
-    An explicit path always wins, and it wins *whether or not it exists* — the
-    walk must never quietly substitute a different checkout's manifest for the
-    one the caller named and misspelled. Existence is the caller's check to make,
-    so that the error names the file that was actually asked for.
+    Order:
+      1. Explicit `--manifest` path (wins whether or not it exists).
+      2. `PHONEBOOK_MANIFEST` environment variable (if set).
+      3. Upward walk from `cwd` looking for `secrets-manifest.yaml`.
+      4. `${XDG_CONFIG_HOME:-~/.config}/phonebook/secrets-manifest.yaml` if present.
     """
     if explicit is not None:
         return Path(explicit)
+    env_override = os.environ.get("PHONEBOOK_MANIFEST")
+    if env_override:
+        return Path(env_override).expanduser()
     cur = Path.cwd().resolve()
     for parent in [cur, *cur.parents]:
         candidate = parent / MANIFEST_NAME
         if candidate.exists():
             return candidate
+    xdg_cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")).expanduser()
+    xdg_candidate = xdg_cfg / "phonebook" / MANIFEST_NAME
+    if xdg_candidate.exists():
+        return xdg_candidate
     raise ManifestNotFound(
-        f"{MANIFEST_NAME} not found in {cur} or any parent. "
-        "Run from an infra-manager checkout, or pass --manifest."
+        f"{MANIFEST_NAME} not found in {cur}, any parent, or {xdg_candidate}. "
+        "Run from a manifest checkout, set PHONEBOOK_MANIFEST, or pass --manifest."
     )
 
 

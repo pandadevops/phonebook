@@ -1,6 +1,10 @@
 stages:
   - test
 
+default:
+  tags:
+    - vm2-arm64-mirror
+
 variables:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
@@ -56,12 +60,15 @@ rotator-linux:
     - /tmp/rotator-venv/bin/python -m pip install -e "tools/leakguard[dev]"
     - /tmp/rotator-venv/bin/python -m pip install -e "tools/phonebook[dev,mcp]"
     - /tmp/rotator-venv/bin/python -m pip install -e "tools/rotator[dev]"
-    - /tmp/rotator-venv/bin/pytest tools/rotator/tests -q
+    - /tmp/rotator-venv/bin/pytest tools/rotator/tests tests/ -q
     # The rotator's redactor must resolve as an installed package, not via the
     # tools/ sys.path fallback. Pin that: a checkout that only works because of
     # a fallback is a checkout that breaks the moment the layout shifts.
     - /tmp/rotator-venv/bin/python -c "from leakguard.redact import redact; assert redact('glpat-abcdefghij0123456789') == '<REDACTED:GITLAB_PAT>'"
     - /tmp/rotator-venv/bin/secret-rotate --help >/dev/null
+    - /tmp/rotator-venv/bin/python -m pip install --quiet build
+    - /tmp/rotator-venv/bin/python -m build --wheel --outdir /tmp/dist .
+    - /tmp/rotator-venv/bin/python -c 'import glob, zipfile; w=glob.glob("/tmp/dist/*.whl")[0]; n=zipfile.ZipFile(w).namelist(); assert any(x.endswith("/licenses/LICENSE") for x in n) and any(x.endswith("/licenses/NOTICE") for x in n), n; print("APACHE WHEEL OK:", w)'
     - bash -n scripts/install-phonebook.sh
 
 # Self-consistency of leakguard's redaction patterns.
