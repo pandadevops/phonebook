@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.2.3] — 2026-12-18
+
+### Added & Fixed
+- **Public Release Prep:** Replaced private GitLab URL in `NOTICE` with public GitHub origin (`https://github.com/pandadevops/phonebook`), added tag-triggered PyPI Trusted Publisher workflow (`.github/workflows/release.yml`), and added `docs/operations/PUBLIC_RELEASE_CHECKLIST.md`.
+- **Native Runner & Service Cutover (`runner_tick` / `service install`):**
+  - `runner_tick` now reads `manifest`, `reconcile_only`, `require_rbw_unlocked`, and `[vault_render_env]` from `runner.toml`, renders ephemeral 0600 tmpfs credentials with cleanup in `finally`, and includes `.rotator/ledger/*.json` + `sops` paths in batch commits.
+  - `secret-rotate service install` now accepts `--manifest`, `--calendar-hour`, `--calendar-minute`, and `--activate/--no-activate`, injects `~/.local/bin` into unit `PATH`, installs companion `phonebook-rotator-watchdog.timer` on Linux `systemd --user`, and activates native timers/LaunchAgents cleanly.
+
+---
+
 ## [0.2.2] — 2026-12-17
 
 ### Fixed
