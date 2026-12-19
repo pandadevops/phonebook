@@ -6,6 +6,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   linux-macos-matrix:
     strategy:
@@ -53,16 +57,17 @@ jobs:
 
   windows-wsl2:
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
       - uses: Vampire/setup-wsl@v3
         with:
-          distribution: Ubuntu-22.04
+          distribution: Ubuntu-24.04
       - name: Run phonebook + leakguard + rotator tests inside WSL2
         shell: wsl-bash {0}
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq python3 python3-venv git
-          python3 -m venv /tmp/wsl-venv
-          /tmp/wsl-venv/bin/pip install -e ".[mcp,dev]"
-          export PATH="/tmp/wsl-venv/bin:$PATH"
-          /tmp/wsl-venv/bin/pytest tools/leakguard/tests tools/phonebook/tests tools/rotator/tests tests/ -q
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update -qq && sudo apt-get install -y -qq curl git ca-certificates
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          export PATH="$HOME/.local/bin:$PATH"
+          uv run --python 3.12 --extra mcp --extra dev pytest tools/leakguard/tests tools/phonebook/tests tools/rotator/tests tests/ -q
