@@ -67,7 +67,9 @@ jobs:
         shell: wsl-bash {0}
         run: |
           export DEBIAN_FRONTEND=noninteractive
-          sudo apt-get update -qq && sudo apt-get install -y -qq curl git ca-certificates
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          export PATH="$HOME/.local/bin:$PATH"
-          uv run --python 3.12 --extra mcp --extra dev pytest tools/leakguard/tests tools/phonebook/tests tools/rotator/tests tests/ -q
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3 python3-venv git
+          python3 -m venv /tmp/wsl-venv
+          export PATH="/tmp/wsl-venv/bin:$PATH"
+          /tmp/wsl-venv/bin/pip install --quiet --upgrade pip
+          /tmp/wsl-venv/bin/pip install --quiet -e ".[mcp,dev]"
+          /tmp/wsl-venv/bin/pytest tools/leakguard/tests tools/phonebook/tests tools/rotator/tests tests/ -q
