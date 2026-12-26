@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [project]
 name = "phonebook-sec"
-version = "0.2.5"
+version = "0.2.6"
 description = "Value-free credential index, controlled stdin injection, redaction foundation, and supervised secret rotator."
 readme = "README.md"
 requires-python = ">=3.11"

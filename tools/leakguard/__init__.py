@@ -13,4 +13,4 @@ depend on, and what other repos vendor:
     the placeholder-awareness rule that is load-bearing in every regex.
 """
 
-__version__ = "0.2.5"
+__version__ = "0.2.6"
