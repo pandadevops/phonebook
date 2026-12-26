@@ -186,3 +186,24 @@ def test_doctor_tolerates_missing_paths(tmp_path):
     out = r.stdout
     assert "MISSING (file absent)" in out
     assert "manifest unreadable" in out
+
+
+def test_doctor_accepts_gcp_secret_manager_sot(tmp_path):
+    manifest = """schema_version: 2
+secrets:
+  - name: cloud-run-poc-secret
+    locations:
+      - host: gcp
+        format: gcp_secret_manager
+        role: source_of_truth
+        path: projects/example/secrets/cloud-run-poc-secret
+"""
+    repo = _git_repo(tmp_path / "repo", manifest, DEMO_DOC)
+    r = _run_doctor(
+        repo / "secrets-manifest.yaml",
+        repo / "docs/security/PHONEBOOK.md",
+        tmp_path,
+        extra_env={"PHONEBOOK_LOCAL_HOST": "mac"},
+    )
+    assert r.returncode == 0, r.stderr
+    assert "entries: 1  derivable SoT: 1  GAP: 0" in r.stdout

@@ -606,13 +606,16 @@ def _git_freshness(path: Path) -> dict:
 
 def _has_derivable_sot(secret: dict) -> bool:
     """Mirror secret_rotator's derivation rules:
-    a Location with role=source_of_truth + format rbw|sops, or a
+    a Location with role=source_of_truth + format rbw|sops|gcp_secret_manager, or a
     consumer that mechanically derives one: vw_entry→rbw, sops→sops."""
     local_host = os.environ.get("PHONEBOOK_LOCAL_HOST")
     for l in secret.get("locations", []) or []:
+        fmt = l.get("format")
+        if l.get("role") == "source_of_truth" and fmt == "gcp_secret_manager":
+            return True
         if ((not local_host or l.get("host") == local_host)
                 and l.get("role") == "source_of_truth"
-                and l.get("format") in {"rbw", "sops"}):
+                and fmt in {"rbw", "sops"}):
             return True
     for c in secret.get("consumers", []) or []:
         kind = c.get("kind")
@@ -779,7 +782,7 @@ def cmd_doctor(manifest_path: Path, phonebook_path: Path, *, json_out: bool = Fa
             print(f"  hint: set PHONEBOOK_MANIFEST={main / 'secrets-manifest.yaml'} "
                   f"(and PHONEBOOK_DOC={main / 'docs' / 'security' / 'PHONEBOOK.md'}) to pin canonical")
 
-    print("manifest source_of_truth gaps (derivation rules: vw_entry→rbw, sops→sops):")
+    print("manifest source_of_truth gaps (derivation rules: vw_entry→rbw, sops→sops, gcp_secret_manager):")
     if manifest_unreadable:
         print(f"  manifest unreadable: {manifest_unreadable}")
     print(f"  entries: {len(secrets)}  derivable SoT: {len(secrets) - len(gaps)}  GAP: {len(gaps)}")
