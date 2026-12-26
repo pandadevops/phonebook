@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.2.6] — 2026-12-26
+
+### Fixed
+- **Doctor SoT Derivation (`_has_derivable_sot`):** Recognize `format=gcp_secret_manager` with `role=source_of_truth` as derivable SoT (independent of `PHONEBOOK_LOCAL_HOST`) so GCP Secret Manager entries are not reported as gaps (`MR !44`).
+
 ## [0.2.5] — 2026-12-18
 
 ### Security & Public Release Hygiene
